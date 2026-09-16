@@ -405,7 +405,7 @@ namespace LauncherPacker
                                                $"文件：{displayFileCount}/{totalFiles} | " +
                                                $"大小：{FormatBytes(currentTotalTransferred)} / {FormatBytes(totalBytes)}";
 
-                            UpdateProgressUI(statusText);
+                            UpdateProgressUI(statusText, percent);
                         });
 
                         fileStreamContent.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("form-data")
@@ -442,15 +442,16 @@ namespace LauncherPacker
                 UploadButton.IsEnabled = true;
             }
         }
-        private void UpdateProgressUI(string text)
+        private void UpdateProgressUI(string text, float percent)
         {
             // 如果不在 UI 线程，则调度到 UI 线程执行
             if (!ProgressTextBlock.Dispatcher.CheckAccess())
             {
-                ProgressTextBlock.Dispatcher.BeginInvoke(new Action(() => UpdateProgressUI(text)));
+                ProgressTextBlock.Dispatcher.BeginInvoke(new Action(() => UpdateProgressUI(text, percent)));
                 return;
             }
             ProgressTextBlock.Text = text;
+            progressBar.Value = percent;
         }
         private string FormatBytes(long bytes)
         {

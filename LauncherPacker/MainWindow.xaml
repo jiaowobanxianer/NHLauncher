@@ -46,7 +46,7 @@
             </Grid.Resources>
 
             <!-- 上传面板 -->
-            <StackPanel x:Name="Uploader" Visibility="Hidden" VerticalAlignment="Top" HorizontalAlignment="Stretch">
+            <StackPanel x:Name="Uploader" Visibility="Visible" VerticalAlignment="Top" HorizontalAlignment="Stretch">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -67,7 +67,7 @@
                 <Button x:Name="GenerateManifest" Content="生成Manifest" Width="120" HorizontalAlignment="Center" Click="GenerateManifestButton_Click"/>
 
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <ProgressBar x:Name="progressBar" Height="10" Width="250"/>
+                    <ProgressBar x:Name="progressBar" Maximum="100" Height="10" Width="250"/>
                     <TextBlock x:Name="ProgressTextBlock" Text="上传进度：0%" Margin="10,0,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
 
@@ -84,7 +84,7 @@
             </StackPanel>
 
             <!-- 注册面板 -->
-            <StackPanel x:Name="Register" Visibility="Visible" VerticalAlignment="Top" HorizontalAlignment="Stretch">
+            <StackPanel x:Name="Register" Visibility="Hidden" VerticalAlignment="Top" HorizontalAlignment="Stretch">
                 <TextBlock Text="用户名：" Margin="0,10,0,0"/>
                 <TextBox x:Name="UserNameRegisterText" ToolTip="输入注册的用户名"/>
                 <TextBlock Text="密码：" Margin="0,10,0,0"/>

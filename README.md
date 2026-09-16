@@ -1,110 +1,347 @@
 # NHLauncher
 
-**NHLauncher** 是一款基于 **Avalonia UI** 开发的跨平台启动器（Launcher）。  
-可与 **LauncherPacker** 和 **LauncherPackerUploadReceiver** 配合使用，实现热更新功能。
+NHLauncher 是基于 **Avalonia UI + .NET 8** 的桌面应用启动器，配合 **LauncherPacker** 发布工具和 **LauncherPackerUploadReceiver** 服务端，提供应用分发、文件级增量更新、修复、账户授权与启动器自更新功能。
 
----
+> 当前主要面向 **Windows 桌面端**。仓库包含 Android、iOS、Browser 入口项目，但不能据此视为已完成这些平台的适配；桌面启动、自更新和打开目录等逻辑包含 Windows 专用行为。发布工具使用 WPF，仅面向 Windows。
 
-## 🚀 功能特性
+## 功能概览
 
-- 🎨 基于 Avalonia UI，支持 **Windows** / ~~Linux~~ / ~~macOS~~  
-- 🔄 与 LauncherPacker 配合实现资源与程序的版本更新  
-- 🧰 支持差分更新、整包更新（修复）、自更新  
-- ⚙️ 可自由配置启动路径与目标程序  
-- 📦 多项目支持：可管理多个子游戏或应用  
+- **多项目管理**：保存应用配置，从服务端获取账户已获授权的项目，启动本地程序。
+- **文件级增量更新**：根据 `manifest.json` 的版本、文件路径和 SHA-256 摘要识别变化文件；不是二进制差分补丁。
+- **修复下载**：以远程完整清单检查文件，已存在且大小、摘要一致的文件会跳过。
+- **下载进度**：支持并发下载、进度显示、临时文件写入及取消接口。
+- **账户与权限**：登录、会话验证、登出；通过发布工具注册用户、授予项目访问权限。
+- **两种下载来源**：通过带会话的 API 下载，或使用单独部署的静态资源/CDN 地址。
+- **启动器自更新**：下载更新后调用独立更新程序覆盖文件并重新启动。
+- **发布工具**：保存 `.packerproj` 配置、生成清单、上传差异文件及清单、设置项目免费访问标记。
 
----
-
-## 📁 项目结构
+## 仓库结构
 
 ```text
 NHLauncher/
-├─ Games/
-│ ├─ {ProjectID}/
-│ │ ├─ {Platform}/
-│ │ │ ├─ MainApp.exe
-│ │ │ ├─ ...
-│ │ │ └─ manifest.json
-│ └─ ...
-├─ NHLauncher.exe
-├─ updater.json
-├─ manifest.json
-└─ ...
+├─ NHLauncher.sln                  # 主解决方案
+├─ Directory.Packages.props        # NuGet 集中版本管理
+├─ NHLauncher/                     # Avalonia 视图、ViewModel 与配置管理
+├─ NHLauncher.Desktop/             # 桌面入口、单实例机制、随包更新程序
+├─ NHLauncher.Updater/             # 独立文件覆盖与重启工具
+├─ LauncherHotupdate/              # 清单生成、下载、更新、账户通信
+├─ Launcher.Shared/                # 共享数据模型与密码处理
+├─ LauncherPacker/                 # WPF 发布与用户管理工具
+├─ LauncherPackerUploadReceiver/   # ASP.NET Core API、数据库模型及迁移
+├─ NHLauncher.Android/            # Android 入口项目
+├─ NHLauncher.iOS/                # iOS 入口项目
+├─ NHLauncher.Browser/            # Browser 入口项目
+└─ .github/workflows/avalonia.yml  # 标签触发的构建与发布流程
 ```
 
-将需要执行的应用放置于以下路径并在启动器中添加即可被识别：
+主要项目使用 .NET 8；`LauncherHotupdate` 和 `Launcher.Shared` 目标为 `netstandard2.1`。当前集中配置中的 Avalonia 版本为 `11.2.7`，CommunityToolkit.Mvvm 为 `8.4.0`，Newtonsoft.Json 为 `13.0.4`。具体依赖以 `Directory.Packages.props` 和各项目文件为准。
 
-/Games/{ProjectID}/{Platform}/{APPName}
+## 构建与运行
 
-示例：
+### 开发环境
 
-/Games/MyGame/Windows/MyGame.exe
+- Windows 开发环境及 .NET 8 SDK。
+- 可访问项目所需的 NuGet 包源。
+- 若需要完整更新服务：另行准备 MySQL 数据库。
+- 仅构建桌面端时，无需安装 Android、iOS 或 WebAssembly 工作负载。
 
----
+以下命令均从**仓库根目录**执行。建议按项目构建，避免主解决方案中的移动端/浏览器项目引入额外工作负载要求。
 
-## 🔧 热更新功能使用说明
+```powershell
+# 桌面启动器
+dotnet restore .\NHLauncher.Desktop\NHLauncher.Desktop.csproj
+dotnet build .\NHLauncher.Desktop\NHLauncher.Desktop.csproj -c Release
+dotnet run --project .\NHLauncher.Desktop\NHLauncher.Desktop.csproj
 
-若要使用 **热更新** 功能，需要在服务端运行以下程序：
+# 发布工具（Windows / WPF）
+dotnet run --project .\LauncherPacker\LauncherPacker.csproj
 
-### ✅ 服务器端
-
-运行：LauncherPackerUploadReceiver
-
-用于接收和分发更新文件。  
-并在服务器的 `appsettings.json` 中配置更新参数（例如 `APIKey`）。
-
----
-
-### 💻 客户端
-
-客户端的 `LauncherPacker` 目录中需包含配置文件：
-
-LauncherPackerSetting.json
-
-该文件内容应与服务器端 `appsettings.json` 的关键字段 **以及代理路径** 完全一致，  以保证正确通信与版本校验。
-
-⚠️ 启动器自更新使用启动器目录下的 `updater.json` 进行配置，请确保服务器与客户端配置保持一致。
-
----
-
-## 📤 更新上传说明
-
-自更新与普通更新的上传步骤完全相同：
-
-1. 启动 `LauncherPacker`  
-2. 指定目标文件夹  
-3. 生成 `Manifest`  
-4. 上传至服务器端（由 `LauncherPackerUploadReceiver` 接收）
-
----
-
-## 🧩 构建与运行
-
-### 依赖项
-
-- .NET 8 SDK 及以上  
-- Avalonia 11.x  
-- Newtonsoft.Json  
-
-### 构建命令
-
-```
-dotnet build
+# 服务端：先完成下文的配置和数据库初始化
+dotnet run --project .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver.csproj --no-launch-profile
 ```
 
-### 运行命令
+> 启动器的配置文件通常相对于 `AppContext.BaseDirectory`，但应用下载目录 `Games/{RemotePath}` 使用相对路径。调试、发布运行或创建快捷方式时，应使**工作目录与启动器可执行文件所在目录一致**。单纯从仓库根目录使用 `dotnet run`，可能使 `Games` 出现在仓库根目录，而不是构建输出目录。
 
+## 快速搭建完整更新流程
+
+### 1. 配置服务端
+
+编辑 `LauncherPackerUploadReceiver/appsettings.json`。以下是本地联调示例，请将占位值替换为自己的配置：
+
+```json
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning"
+    }
+  },
+  "UploadSettings": {
+    "ApiKey": "REPLACE_WITH_YOUR_ADMIN_API_KEY"
+  },
+  "ConnectionStrings": {
+    "DefaultConnection": "Server=127.0.0.1;Database=launcherdb;User=launcher_user;Password=REPLACE_WITH_DB_PASSWORD;Charset=utf8mb4;"
+  },
+  "AllowedHosts": "*",
+  "HostSettings": {
+    "Urls": "http://127.0.0.1:5001"
+  }
+}
 ```
-dotnet run --project NHLauncher.Desktop
+
+- `UploadSettings.ApiKey`：管理密钥，用于上传、注册用户和授权，不应分发给普通启动器用户。
+- `ConnectionStrings.DefaultConnection`：运行时 MySQL 连接字符串。
+- `HostSettings.Urls`：监听地址。示例仅供本机访问；对外部署时另行设置监听地址、代理和访问控制。
+- `Program.cs` 当前明确配置 MySQL 服务版本为 **5.7.44**；使用其他版本时需要同步核对该配置。
+- `--no-launch-profile` 可避免开发启动配置中的 `5029` / `7167` 端口干扰联调；最终监听地址以服务端启动日志为准。
+
+### 2. 初始化数据库
+
+仓库包含 EF Core 迁移，但服务启动时**不会自动执行迁移**。
+
+**执行迁移前必须检查设计时连接配置**：`LauncherDbContextFactory` 创建的上下文未设置数据库选项，会进入 `LauncherDbContext.OnConfiguring` 的硬编码后备配置。只修改 `appsettings.json` 不会自动改变该设计时连接。请先将设计时配置改为自己的数据库，或调整工厂使其读取运行时配置；不要沿用仓库中的后备凭据。
+
+配置正确后，使用与项目 EF Core 8 匹配的 `dotnet-ef` 工具执行：
+
+```powershell
+# 仅在尚未安装工具时执行
+dotnet tool install --global dotnet-ef --version 8.0.25
+
+dotnet ef database update --project .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver.csproj --startup-project .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver.csproj
 ```
 
----
+之后启动服务端。统一接口为 `POST /HotUpdate`；Development 环境下启用 `/swagger`。
 
-### ⚖️ 版权与许可
+### 3. 配置发布工具
 
-> Copyright © 2025 Jiaowobanxianer  
-> Licensed under the GPL-3.0 License.  
-> 本项目在 GPL-3.0 协议下开源。  
-> 若需用于商业项目，请遵守相关条款。
+在 **LauncherPacker 可执行文件所在目录**创建或修改 `LauncherPackerSetting.json`：
 
----
+```json
+{
+  "baseURL": "http://127.0.0.1:5001/",
+  "hotUpdateApi": "http://127.0.0.1:5001/HotUpdate",
+  "apiKey": "REPLACE_WITH_YOUR_ADMIN_API_KEY"
+}
+```
+
+`hotUpdateApi` 必须是完整 API 地址，`apiKey` 必须与服务端一致。当前上传、注册和授权逻辑读取的是 `hotUpdateApi` 与 `apiKey`；`baseURL` 是保留的配置字段。
+
+若配置文件不存在，工具会生成占位配置，需修改后再使用。
+
+### 4. 发布应用并授权用户
+
+1. 准备独立的发布目录，例如其中包含 `MyGame.exe`、依赖文件和可选的 `MyGame.png`。
+2. 在 LauncherPacker 中新建或打开 `.packerproj`，选择发布目录。
+3. 将远程路径设为 `MyGame/Win`。这里是**相对目录，不是 URL**。
+4. 根据需要设置免费访问标记，生成 Manifest，再执行上传。
+5. 使用工具中的注册功能创建用户。
+6. 为该用户授予 `MyGame` 项目权限；多个项目名称使用 `|` 分隔。
+
+服务端根据远程路径的首段生成项目名称。因此，示例中的项目名称是 `MyGame`，远程路径是 `MyGame/Win`。
+
+**“免费访问”不等于匿名下载**：当前下载接口仍要求有效登录会话；且 `getprojects` 仅返回账户显式获授权的项目，不会自动列出全部免费项目。若希望项目自动出现在客户端列表中，仍应为账户授权。
+
+### 5. 配置并启动客户端
+
+在 **NHLauncher.Desktop 可执行文件所在目录**创建 `launcher_endpoint.txt`，内容为单行 API 地址：
+
+```text
+http://127.0.0.1:5001/HotUpdate
+```
+
+若文件不存在，程序会创建默认值 `http://localhost:5000/Hotupdate`，与仓库服务端的默认 `5001` 端口不同，联调前请主动统一。
+
+启动桌面端并登录已注册的账户，获取已授权项目，然后下载/更新并启动。自动生成的配置默认使用 `{ProjectId}.exe`，如实际程序名不同，请修改项目配置中的 `AppName`。
+
+## 客户端配置与目录
+
+### 文件说明
+
+| 文件 | 位置与用途 |
+| --- | --- |
+| `launcher_endpoint.txt` | 启动器目录；登录、会话验证及项目列表接口 |
+| `setting.json` | 启动器目录；应用配置数组，程序自动保存 |
+| `launcherSetting.template.json` | 启动器目录；可选的新建项目默认模板，内容为单个配置对象 |
+| `updater.json` | 启动器目录；启动器自身的更新配置，内容为单个配置对象 |
+| `manifest.json` | 应用目录或启动器目录；对应程序的本地版本清单 |
+| `auth.json` | Windows 下位于 `%APPDATA%/NHLauncher/`；缓存用户名和会话令牌 |
+| `update_error.log` | 启动器目录；独立更新程序文件操作失败时写入 |
+
+`setting.json` 示例：
+
+```json
+[
+  {
+    "ProjectId": "MyGame",
+    "Platform": "Win",
+    "AppName": "MyGame.exe",
+    "UseCdn": false,
+    "ServerBaseUrl": "http://127.0.0.1:8080",
+    "API": "http://127.0.0.1:5001/HotUpdate",
+    "RemotePath": "MyGame/Win"
+  }
+]
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `ProjectId` | 项目标识；默认可执行文件名和图标名由此派生 |
+| `Platform` | 平台标记，默认 `Win`；不会自动拼入本地路径 |
+| `AppName` | 要启动的程序文件名，默认 `{ProjectId}.exe` |
+| `UseCdn` | `false` 使用 API 下载；`true` 使用静态地址下载文件 |
+| `ServerBaseUrl` | 静态资源根地址，仅用于 CDN 下载分支 |
+| `API` | 项目的清单及 API 下载接口，应与登录服务配置协调一致 |
+| `RemotePath` | 远程相对目录；本地目录实际为 `Games/{RemotePath}` |
+
+`LocalPath`、`ManifestFile` 是代码计算的属性，无需写入配置。`AppIcon` 由代码固定为 `{ProjectId}.png`。
+
+使用示例配置、并从启动器目录运行时，目录布局如下：
+
+```text
+launcher/
+├─ NHLauncher.Desktop.exe
+├─ NHLauncher.Updater.exe
+├─ launcher_endpoint.txt
+├─ setting.json
+├─ updater.json                  # 需要自更新时提供
+├─ manifest.json                 # 启动器自身清单
+└─ Games/
+   └─ MyGame/
+      └─ Win/
+         ├─ MyGame.exe
+         ├─ MyGame.png
+         ├─ manifest.json
+         └─ ...
+```
+
+### 服务端文件位置与 CDN
+
+服务端文件根目录为 **ContentRootPath 的父目录**，然后拼接请求的 `targetPath`。例如服务内容根目录为 `/srv/launcher/api`，上传路径为 `MyGame/Win`，实际文件存放在 `/srv/launcher/MyGame/Win`。
+
+当前服务端没有启用静态文件分发中间件。使用 CDN 模式时，需要通过单独的静态文件服务或反向代理提供以下地址对应的文件：
+
+```text
+{ServerBaseUrl}/{RemotePath}/{File.Path}
+```
+
+即使开启 CDN，远程清单仍通过 `API` 获取。不要将受限项目直接映射成无访问控制的公开静态目录。
+
+## 清单与更新行为
+
+`manifest.json` 使用以下结构（摘要仅为格式占位，实际清单请使用工具生成）：
+
+```json
+{
+  "Version": "20260916-120000",
+  "Files": [
+    {
+      "Path": "MyGame.exe",
+      "Size": 1024,
+      "Hash": "REPLACE_WITH_SHA256_HEX"
+    }
+  ]
+}
+```
+
+- `Version` 格式必须为 `yyyyMMdd-HHmmss`，由生成清单时的本地时间产生。
+- `Path` 相对发布目录，生成时统一使用 `/`；`Size` 单位为字节；`Hash` 为 SHA-256 十六进制摘要。
+- 普通更新只有在远程清单版本时间晚于本地时才比较文件。内容改变但版本未变，不会按普通更新下载。
+- 修复模式不依赖本地清单筛选，而是检查远程清单列出的全部文件，仍可跳过本地已匹配的文件。
+- 当前更新流程不会清理远程清单中已删除的本地旧文件。
+- 清单生成器递归扫描目录且没有排除规则；若目录已存在旧 `manifest.json`，它也可能被加入清单。建议从干净的发布目录生成，不要将用户配置、令牌、密钥或无关文件放入待发布目录。
+
+## 启动器自更新
+
+将启动器发布目录作为单独项目上传，例如远程路径 `NHLauncher/Win`。在客户端目录放置 `updater.json`：
+
+```json
+{
+  "ProjectId": "NHLauncher",
+  "Platform": "Win",
+  "AppName": "NHLauncher.Desktop.exe",
+  "UseCdn": false,
+  "ServerBaseUrl": "http://127.0.0.1:8080",
+  "API": "http://127.0.0.1:5001/HotUpdate",
+  "RemotePath": "NHLauncher/Win"
+}
+```
+
+为客户端账户配置相应项目访问权限后，在设置界面检查更新。更新流程为：
+
+1. 读取启动器目录的本地清单并获取远程清单。
+2. 下载到 `Games/NHLauncher/Win`。
+3. 用户确认重启后，启动 `NHLauncher.Updater.exe`，退出主程序。
+4. 更新程序等待退出后复制文件、清理临时更新目录，再启动 `NHLauncher.Desktop.exe`。
+
+注意：
+
+- 当前重启的主程序名在代码中固定为 `NHLauncher.Desktop.exe`，不能仅通过修改 `AppName` 来改变。
+- 更新程序跳过路径中含 `Games` 的文件、`update_error.log` 以及文件名以 `setting.json` 结尾的文件；其他配置文件未必受保护，应检查发布内容。
+- 自更新依赖 Windows 可执行更新程序，并要求安装目录可写；不要把更新临时目录指向已有应用目录。
+
+## 发布构建
+
+Windows 自包含发布示例：
+
+```powershell
+dotnet publish .\NHLauncher.Desktop\NHLauncher.Desktop.csproj -c Release -r win-x64 --self-contained true -o .\publish\launcher
+dotnet publish .\LauncherPacker\LauncherPacker.csproj -c Release -r win-x64 --self-contained true -o .\publish\packer
+dotnet publish .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver.csproj -c Release -r win-x64 --self-contained true -o .\publish\server-win
+
+# 服务端也可发布为 Linux 版本
+dotnet publish .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver.csproj -c Release -r linux-x64 --self-contained true -o .\publish\server-linux
+```
+
+桌面项目会复制仓库内已有的 `NHLauncher.Desktop/NHLauncher.Updater.exe`，**不会通过项目引用自动重新构建更新器**。修改更新器源码后，需单独发布并同步对应产物。例如生成自包含单文件更新器，再替换到本次启动器发布目录：
+
+```powershell
+dotnet publish .\NHLauncher.Updater\NHLauncher.Updater.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o .\publish\updater
+Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher.Updater.exe -Force
+```
+
+现有 GitHub Actions 在推送 `v*` 标签时构建 Release，生成 Windows 启动器、Windows 发布工具，以及 Windows/Linux 服务端压缩包并创建 Release。该流程同样未单独构建更新器，发布前应检查随包更新程序。
+
+## API 概览
+
+所有操作均提交到 `POST /HotUpdate`，通过表单字段 `cmd` 区分；文件上传使用 `multipart/form-data`。
+
+| `cmd` | 用途 | 主要认证要求 |
+| --- | --- | --- |
+| `register` | 注册用户 | 管理 `apiKey` |
+| `login` | 登录并获取 `LauncherAuth` Cookie | 用户名与客户端处理后的密码 |
+| `logout` | 删除当前会话 | 当前 Cookie（如有） |
+| `verify` | 验证会话 | 有效 Cookie |
+| `getprojects` | 获取显式获授权的项目 | 有效 Cookie |
+| `givepower` | 为用户添加项目权限 | 管理 `apiKey` |
+| `getmanifest` | 获取清单，响应 `message` 中包含清单 JSON 字符串 | 管理 `apiKey`，或有效会话及项目访问权限 |
+| `upload` | 上传文件并登记项目 | 管理 `apiKey` |
+| `download` | 下载项目文件 | 有效会话及项目访问权限 |
+
+账户注册与登录的密码处理应复用 `Launcher.Shared.PasswordHelper` 和现有客户端流程，不要自行假定接口接收原始明文密码。默认登录会话有效期为 7 天。
+
+## 常见问题
+
+| 现象 | 检查项 |
+| --- | --- |
+| 无法登录或请求超时 | 服务是否启动；`launcher_endpoint.txt` 是否仍指向默认 `5000`；实际监听端口、代理路径是否一致 |
+| 登录成功但没有项目 | 是否已上传项目，并通过授权功能将项目名称分配给该账户；免费标记不会自动加入项目列表 |
+| 项目文件下载失败 | `API`、`RemotePath`、会话与项目权限是否正确；CDN 模式下是否已另行部署静态服务 |
+| 下载完成后找不到可执行文件 | `AppName` 是否匹配真实文件名，工作目录是否与启动器目录一致 |
+| 修改文件后检测不到更新 | 是否重新生成并上传清单，远程版本时间是否晚于本地；可用修复功能检查文件 |
+| 上传失败或返回 413 | 管理密钥、远程路径、服务端写权限，以及应用服务器和反向代理的请求体限制 |
+| 数据库迁移连接到错误实例 | 设计时工厂与 `OnConfiguring` 的后备连接不一定读取 `appsettings.json` |
+| 显示离线但 API 可访问 | 网络检测当前使用对 `223.5.5.5` 的 ICMP Ping；网络禁用 ICMP 时可能误判 |
+| 自更新失败 | `updater.json`、账户权限、更新器文件、目录写权限及 `update_error.log` |
+| 整个解决方案构建要求移动端工作负载 | 改为按具体桌面/服务端项目构建 |
+
+### 部署注意事项
+
+- 示例地址使用 HTTP 仅用于本地联调；正式部署应配置 HTTPS，并检查当前认证 Cookie 的 `Secure = false` 设置。
+- 不要提交或公开管理密钥、数据库密码及 `auth.json`；部署前替换默认和硬编码凭据。
+- 当前文件接口具有直接文件读写能力，公开部署前应审查路径边界、上传文件名和项目授权逻辑。
+- 上传限制由 Kestrel、表单配置、控制器和反向代理共同决定，不能只调整其中一处。
+- 数据库迁移、实际下载和自更新应先在测试目录完成端到端验证，再用于正式分发。
+
+## 版权与许可
+
+Copyright © 2025 Jiaowobanxianer，GPL-3.0。
