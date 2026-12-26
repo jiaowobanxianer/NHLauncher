@@ -8,6 +8,10 @@ namespace LauncherHotupdate.Core
     {
         public string Version { get; set; } = string.Empty;
         public string? MinimumVersion { get; set; }
+        public int RolloutPercent { get; set; } = 100;
+        public string? StableVersion { get; set; }
+        [Newtonsoft.Json.JsonIgnore]
+        public bool SupportsRollout { get; internal set; }
         public bool RequiresUpdate(string? installedVersion) => MinimumVersion != null &&
             (!TryParseVersion(installedVersion ?? "", out _) || string.CompareOrdinal(installedVersion, MinimumVersion) < 0);
         [Newtonsoft.Json.JsonIgnore]

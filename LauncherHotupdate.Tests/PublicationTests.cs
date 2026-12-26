@@ -35,8 +35,9 @@ public class PublicationTests : IDisposable
 
     private Task<IActionResult> Call(string cmd, string target = Target, List<IFormFile>? files = null,
         string? free = null, string? apiKey = Key, string? user = null, string? projects = null,
-        string? version = null, string? current = null, int? days = null, string? code = null, bool? required = null) =>
-        _api.HandleCommand(cmd, target, files, apiKey, user, null, projects, free, version, current, days, code, required: required);
+        string? version = null, string? current = null, int? days = null, string? code = null, bool? required = null,
+        int? rollout = null) =>
+        _api.HandleCommand(cmd, target, files, apiKey, user, null, projects, free, version, current, days, code, required: required, rollout: rollout);
 
     [Fact]
     public async Task FirstPublicationRecognizesActualServerResponse()
@@ -172,6 +173,49 @@ public class PublicationTests : IDisposable
         Assert.Equal(JsonValueKind.Null, JsonSerializer.SerializeToElement(history.Value).GetProperty("minimumVersion").ValueKind);
         Assert.IsType<OkObjectResult>(await Call("setminimum", current: v3, required: true));
         Assert.Equal("same", await Download("game.bin"));
+    }
+
+    [Fact]
+    public async Task RolloutKeepsManifestAndFilesInTheSameGroupUntilPromotion()
+    {
+        await SignIn();
+        const string old = "20260801-120000", next = "20260802-120000";
+        async Task<Manifest> Read(bool admin = false)
+        {
+            var reply = Assert.IsType<OkObjectResult>(await Call("getmanifest", apiKey: admin ? Key : null));
+            return (await ReadResponse(JsonSerializer.Serialize(reply.Value)))!;
+        }
+        async Task<IActionResult> Release(string version, int percent)
+        {
+            await Call("upload", files: [Upload("app.bin", version)]);
+            return await Call("upload", files: [Upload("manifest.json", Index(version, ("app.bin", version)))],
+                required: version == next, rollout: percent);
+        }
+        Assert.IsType<BadRequestObjectResult>(await Release(old, 50));
+        Assert.IsType<OkObjectResult>(await Release(old, 100));
+        Assert.IsType<OkObjectResult>(await Release(next, 0));
+        var preview = await Read(true);
+        Assert.True(preview.SupportsRollout);
+        Assert.Equal(next, preview.Version);
+        Assert.Equal(old, preview.StableVersion);
+        Assert.Equal(next, preview.MinimumVersion);
+        Assert.Equal(old, (await Read()).Version);
+        Assert.Null((await Read()).MinimumVersion);
+        Assert.Equal(old, await Download("app.bin"));
+        Assert.IsType<NotFoundObjectResult>(await Call("download", Target + "/app.bin", version: next, apiKey: null));
+        Assert.IsType<BadRequestObjectResult>(await Release("20260803-120000", 100));
+        Assert.IsType<UnauthorizedObjectResult>(await Call("rollout", current: next, rollout: 10, apiKey: null));
+        Assert.IsType<BadRequestObjectResult>(await Call("rollout", current: old, rollout: 100));
+        Assert.IsType<BadRequestObjectResult>(await Call("rollout", current: next, rollout: 101));
+        Assert.IsType<OkObjectResult>(await Call("rollout", current: next, rollout: 40));
+        var version = (await Read()).Version;
+        Assert.Equal(version, await Download("app.bin"));
+        Assert.Equal(version, (await Read()).Version);
+        Assert.IsType<BadRequestObjectResult>(await Call("rollout", current: next, rollout: 10));
+        Assert.IsType<OkObjectResult>(await Call("rollout", current: next, rollout: 100));
+        Assert.Equal(next, (await Read()).Version);
+        Assert.Equal(next, await Download("app.bin", next));
+        Assert.Equal(old, await Download("app.bin", old));
     }
 
     [Fact]

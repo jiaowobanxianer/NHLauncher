@@ -92,6 +92,23 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
     private static bool IsVersion(string? value) => DateTime.TryParseExact(value, "yyyyMMdd-HHmmss",
         System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _);
 
+    // 同一账号在同一渠道的分组固定，扩大比例时已命中的账号仍在组内。
+    public static int Bucket(string channel, int userId)
+    {
+        var key = FormattableString.Invariant($"{channel}/{userId}");
+        var bytes = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key));
+        return (int)(System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes) % 100);
+    }
+
+    public async Task<string> ReadForUserAsync(int bucket, CancellationToken token)
+    {
+        var json = await ReadAsync(token);
+        var current = JsonConvert.DeserializeObject<Manifest>(json) ?? throw new InvalidDataException("当前清单无效。");
+        if (bucket < current.RolloutPercent) return json;
+        if (!IsVersion(current.StableVersion)) throw new InvalidDataException("缺少稳定版本。");
+        return await File.ReadAllTextAsync(Path.Combine(_history, current.StableVersion + ".json"), token);
+    }
+
     public string[] ArchivedVersions() => !Directory.Exists(_history) ? [] :
         Directory.EnumerateFiles(_history, "*.json").Select(path => Path.GetFileNameWithoutExtension(path))
             .Where(IsVersion).OrderDescending(StringComparer.Ordinal).ToArray();
@@ -107,7 +124,9 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
         return saved.Version;
     }
 
-    public async Task<string?> ResolveAsync(string relative, string? version, CancellationToken token)
+    private sealed record FileIndex(int Percent, string? Stable, Dictionary<string, string> Files);
+
+    public async Task<string?> ResolveAsync(string relative, string? version, int bucket, CancellationToken token)
     {
         if (!File.Exists(Current)) return null;
         if (version != null && !IsVersion(version)) return null;
@@ -115,7 +134,7 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
         var indexPath = version != null && File.Exists(archive) ? archive : Current;
         var info = new FileInfo(indexPath);
         var key = (indexPath, version, info.LastWriteTimeUtc, info.Length);
-        if (cache == null || !cache.TryGetValue(key, out Dictionary<string, string>? index) || index == null)
+        if (cache == null || !cache.TryGetValue(key, out FileIndex? index) || index == null)
         {
             var manifest = Parse(indexPath == Current ? await ReadAsync(token) : await File.ReadAllTextAsync(indexPath, token));
             if (version != null && version != manifest.Version)
@@ -125,10 +144,16 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
                 manifest = Parse(await File.ReadAllTextAsync(archive, token));
                 if (version != manifest.Version) return null;
             }
-            index = manifest.Files.ToDictionary(f => f.Path, f => f.Hash, StringComparer.OrdinalIgnoreCase);
+            index = new FileIndex(manifest.RolloutPercent, manifest.StableVersion,
+                manifest.Files.ToDictionary(f => f.Path, f => f.Hash, StringComparer.OrdinalIgnoreCase));
             cache?.Set(key, index, TimeSpan.FromMinutes(2));
         }
-        if (!index.TryGetValue(relative, out var hash)) return null;
+        if (bucket >= index.Percent)
+        {
+            if (version != null || !IsVersion(index.Stable)) return null;
+            return await ResolveAsync(relative, index.Stable, bucket, token);
+        }
+        if (!index.Files.TryGetValue(relative, out var hash)) return null;
         var blob = Blob(hash);
         return File.Exists(blob) ? blob : Path.Combine(root, relative);
     }
@@ -174,11 +199,15 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
     }
 
     public async Task PublishAsync(Manifest manifest, Func<Task> register, CancellationToken token,
-        string? rollbackFrom = null, bool required = false)
+        string? rollbackFrom = null, bool required = false, int rollout = 100)
     {
         Directory.CreateDirectory(_history);
         using var gate = File.Open(Path.Combine(_history, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var old = File.Exists(Current) ? Parse(await ReadAsync(token)) : null;
+        if (rollout is < 0 or > 100 || (rollout < 100 && old == null))
+            throw new InvalidDataException("首次发布必须全量，灰度比例需为 0 到 100。");
+        if (old is { RolloutPercent: < 100 } && rollbackFrom == null)
+            throw new InvalidDataException("有正在灰度的版本，请先全量发布或回滚。");
         if (rollbackFrom != null)
         {
             if (old?.Version != rollbackFrom) throw new InvalidDataException("当前版本已变化，请重新加载版本列表。");
@@ -190,6 +219,9 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
             throw new InvalidDataException("新版本必须晚于当前线上版本，请重新生成清单。");
         // 可选更新沿用上次的最低版本，不能通过跳过一次强制更新绕过它。
         manifest.MinimumVersion = required ? manifest.Version : old?.MinimumVersion;
+        manifest.RolloutPercent = rollout;
+        manifest.StableVersion = rollout < 100 ? old!.Version : null;
+        if (rollout < 100) await VerifyAsync(old!, old, token);
         await VerifyAsync(manifest, rollbackFrom == null ? old : manifest, token);
         var json = JsonConvert.SerializeObject(manifest);
         var next = Path.Combine(_history, Path.GetRandomFileName());

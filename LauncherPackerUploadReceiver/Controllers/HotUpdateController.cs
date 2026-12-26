@@ -37,7 +37,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             [FromForm] int? days = null,
             [FromForm] string? code = null,
             [FromForm] string? listing = null,
-            [FromForm] bool? required = null)
+            [FromForm] bool? required = null,
+            [FromForm] int? rollout = null)
         {
             if (string.IsNullOrWhiteSpace(cmd))
                 return BadRequest("缺少 cmd 参数");
@@ -57,8 +58,9 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 "setlisting" => await SetListingAsync(apiKey, targetPath ?? "", listing),
                 "redeem" => await RedeemAsync(code),
                 "getmanifest" => await GetProjectManifestAsync(targetPath ?? "", apiKey ?? ""),
-                "upload" => await UploadAsync(targetPath ?? "", files, apiKey, isFree ?? "", required == true),
-                "setminimum" => await SetMinimumAsync(targetPath ?? "", apiKey, currentVersion, required),
+                "upload" => await UploadAsync(targetPath ?? "", files, apiKey, isFree ?? "", required == true, rollout ?? 100),
+                "setminimum" => await SetPolicyAsync(targetPath ?? "", apiKey, currentVersion, required, null),
+                "rollout" => await SetPolicyAsync(targetPath ?? "", apiKey, currentVersion, null, rollout),
                 "download" => await DownloadAsync(targetPath ?? "", version),
                 "releases" => await ReleaseHistoryAsync(targetPath ?? "", apiKey, false, null, null),
                 "rollback" => await ReleaseHistoryAsync(targetPath ?? "", apiKey, true, version, currentVersion),
@@ -334,11 +336,13 @@ namespace LauncherPakcerUploadReceiver.Controllers
         private async Task<IActionResult> GetProjectManifestAsync(string targetPath, string apiKey = "")
         {
             if (!TryNormalize(ref targetPath)) return BadRequest("项目路径无效");
-            if (apiKey != _apiKey)
+            int? bucket = null;
+            if (string.IsNullOrWhiteSpace(_apiKey) || apiKey != _apiKey)
             {
                 var user = await GetUserFromTokenAsync();
                 if (user == null) return Unauthorized("未登录或登录已过期");
                 if (await AccessibleProjectAsync(user, targetPath) != targetPath) return StatusCode(403, "无权访问该项目");
+                bucket = LauncherPackerUploadReceiver.Services.ReleaseStore.Bucket(targetPath, user.Id);
             }
 
             var store = Store(targetPath);
@@ -346,31 +350,43 @@ namespace LauncherPakcerUploadReceiver.Controllers
             {
                 var isFree = await _db.Projects.Where(p => p.TargetPath == targetPath)
                     .Select(p => (bool?)p.IsFreeAccess).FirstOrDefaultAsync();
-                return Ok(new { hasManifest = true, isFree, message = await store.ReadAsync(HttpContext.RequestAborted) });
+                var token = HttpContext.RequestAborted;
+                var message = bucket.HasValue ? await store.ReadForUserAsync(bucket.Value, token) : await store.ReadAsync(token);
+                return Ok(new { hasManifest = true, isFree, supportsRollout = true, message });
             }
 
             return Ok(new { hasManifest = false, message = "该项目未上传manifest" });
         }
 
-        private async Task<IActionResult> SetMinimumAsync(string path, string? apiKey, string? version, bool? required)
+        private async Task<IActionResult> SetPolicyAsync(string path, string? apiKey, string? version, bool? required, int? rollout)
         {
             if (string.IsNullOrWhiteSpace(_apiKey) || apiKey != _apiKey) return Unauthorized("管理密钥无效");
-            if (!TryNormalize(ref path) || required == null) return BadRequest("请指定项目和更新策略。");
+            if (!TryNormalize(ref path) || (required == null && rollout == null)) return BadRequest("请指定项目和更新策略。");
             var store = Store(path);
             if (!System.IO.File.Exists(store.Current)) return NotFound("项目尚未发布");
             try
             {
-                var current = await store.EditCurrentAsync(version,
-                    m => m.MinimumVersion = required.Value ? m.Version : null, HttpContext.RequestAborted);
-                return Ok(new { minimumVersion = current.MinimumVersion });
+                var current = await store.EditCurrentAsync(version, m =>
+                {
+                    if (required.HasValue) m.MinimumVersion = required.Value ? m.Version : null;
+                    if (rollout is int percent)
+                    {
+                        if (percent < m.RolloutPercent || percent > 100)
+                            throw new InvalidDataException("只能扩大灰度比例，停止发布请回滚到稳定版本。");
+                        m.RolloutPercent = percent;
+                        if (percent == 100) m.StableVersion = null;
+                    }
+                }, HttpContext.RequestAborted);
+                return Ok(new { minimumVersion = current.MinimumVersion, rollout = current.RolloutPercent });
             }
             catch (InvalidDataException ex) { return BadRequest(ex.Message); }
             catch (IOException) { return Conflict("版本目录正忙，请刷新后重试。"); }
         }
 
-        private async Task<IActionResult> UploadAsync(string targetPath, List<IFormFile>? files, string? apiKey, string? isFree, bool required)
+        private async Task<IActionResult> UploadAsync(string targetPath, List<IFormFile>? files, string? apiKey, string? isFree, bool required, int rollout)
         {
-            if (apiKey != _apiKey) return Unauthorized("无权限");
+            if (string.IsNullOrWhiteSpace(_apiKey) || apiKey != _apiKey) return Unauthorized("无权限");
+            if (rollout is < 0 or > 100) return BadRequest("灰度比例应在 0 到 100 之间。");
             if (files == null || files.Count == 0) return BadRequest("没有文件上传");
             if (!TryNormalize(ref targetPath)) return BadRequest("项目路径无效");
 
@@ -400,7 +416,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
                     }
                     project.IsFreeAccess = string.IsNullOrEmpty(isFree) || isFree == "true";
                     await _db.SaveChangesAsync(token);
-                }, token, required: required);
+                }, token, required: required, rollout: rollout);
                 await transaction.CommitAsync();
                 return Ok(new { message = "发布成功", manifest.Version });
             }
@@ -422,7 +438,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 if (rollback)
                     return Ok(new { currentVersion = await store.RollbackAsync(version, currentVersion, token) });
                 var current = LauncherPackerUploadReceiver.Services.ReleaseStore.Parse(await store.ReadAsync(token));
-                return Ok(new { currentVersion = current.Version, minimumVersion = current.MinimumVersion, versions = store.ArchivedVersions() });
+                return Ok(new { currentVersion = current.Version, minimumVersion = current.MinimumVersion,
+                    rollout = current.RolloutPercent, stableVersion = current.StableVersion, versions = store.ArchivedVersions() });
             }
             catch (Newtonsoft.Json.JsonException) { return BadRequest("历史清单格式无效"); }
             catch (InvalidDataException ex) { return BadRequest(ex.Message); }
@@ -437,7 +454,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             var project = await AccessibleProjectAsync(user, targetPath);
             if (project == null || project.Length >= targetPath.Length) return StatusCode(403, "无权访问该项目");
             var relative = targetPath[(project.Length + 1)..];
-            var path = await Store(project).ResolveAsync(relative, version, HttpContext.RequestAborted);
+            var bucket = LauncherPackerUploadReceiver.Services.ReleaseStore.Bucket(project, user.Id);
+            var path = await Store(project).ResolveAsync(relative, version, bucket, HttpContext.RequestAborted);
             if (path == null || !System.IO.File.Exists(path)) return NotFound("文件不存在");
             return File(System.IO.File.OpenRead(path), "application/octet-stream", Path.GetFileName(relative));
         }
