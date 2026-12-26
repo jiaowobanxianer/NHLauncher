@@ -54,7 +54,8 @@ namespace LauncherHotupdate.Core
 
         #region Manifest 加载
 
-        public async Task<Manifest?> LoadRemoteManifestAsync(string api, string projectPath, string apiKey = "")
+        public async Task<Manifest?> LoadRemoteManifestAsync(string api, string projectPath, string apiKey = "",
+            CancellationToken token = default)
         {
             MultipartFormDataContent form;
             if (string.IsNullOrEmpty(apiKey))
@@ -76,7 +77,7 @@ namespace LauncherHotupdate.Core
             }
 
             using var request = new HttpRequestMessage(HttpMethod.Post, api) { Content = form };
-            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+            using var response = await _httpClient.SendAsync(request, token);
             if (!response.IsSuccessStatusCode)
             {
                 throw new Exception($"获取 manifest 失败: {await response.Content.ReadAsStringAsync()}");

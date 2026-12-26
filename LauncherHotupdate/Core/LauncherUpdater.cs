@@ -8,202 +8,112 @@ using System.Threading.Tasks;
 
 namespace LauncherHotupdate.Core
 {
-    public class LauncherUpdater
+    public class LauncherUpdater : IDisposable
     {
         private readonly LauncherSetting _settings;
-        private readonly LauncherDownloader _downloader = new LauncherDownloader();
-        private readonly LauncherUpdateManager? updateManager;
+        private readonly LauncherDownloader _downloader;
+        private readonly LauncherUpdateManager? _manager;
 
-        public LauncherUpdater(LauncherSetting settings)
-        {
-            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
-        }
+        public LauncherUpdater(LauncherSetting settings) : this(settings, new LauncherDownloader()) { }
 
         public LauncherUpdater(LauncherSetting settings, LauncherUpdateManager updateManager)
+            : this(settings, new LauncherDownloader(updateManager.HttpClient))
+        {
+            _manager = updateManager;
+        }
+
+        internal LauncherUpdater(LauncherSetting settings, LauncherDownloader downloader)
         {
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
-            this.updateManager = updateManager;
-            _downloader = new LauncherDownloader(updateManager.HttpClient);
+            _downloader = downloader;
         }
-        #region 检查更新
 
         public async Task<bool> HasUpdateAsync()
         {
-            if (!(await IsLoggedIn()))
-            {
-                throw new InvalidOperationException("请先登录。");
-            }
             var remote = await GetRemoteManifestAsync();
             if (remote == null) return false;
-
             var local = _downloader.LoadLocalManifest(_settings.ManifestFile);
-            var diff = _downloader.Compare(remote, local);
-            return diff?.Count > 0;
+            return HasUpdate(local, remote);
         }
 
-        public bool HasUpdate(Manifest local, Manifest remote)
-            => _downloader.Compare(remote, local)?.Count > 0;
+        public bool HasUpdate(Manifest? local, Manifest? remote)
+            => _downloader.Compare(remote, local).Count > 0;
 
         public bool HasUpdate(Manifest? local, Manifest? remote, out List<Manifest.FileEntry>? diff)
         {
             diff = _downloader.Compare(remote, local);
-            return diff?.Count > 0;
+            return diff.Count > 0;
         }
 
-        public List<Manifest.FileEntry>? GetDiff(Manifest? local, Manifest? remote)
+        public List<Manifest.FileEntry> GetDiff(Manifest? local, Manifest? remote)
             => _downloader.Compare(remote, local);
 
-        public async Task<Manifest?> GetRemoteManifestAsync()
+        public async Task<Manifest?> GetRemoteManifestAsync(CancellationToken token = default)
         {
-            if (!(await IsLoggedIn()))
-            {
+            token.ThrowIfCancellationRequested();
+            if (_manager != null && !(await _manager.IsLoggedIn()).isLoggedIn)
                 throw new InvalidOperationException("请先登录。");
-            }
-            return await _downloader.LoadRemoteManifestAsync(_settings.API, _settings.RemotePath);
-        }
-        private async Task<bool> IsLoggedIn()
-        {
-            return updateManager == null || (await updateManager.IsLoggedIn()).Item1;
-        }
-        #endregion
 
-        #region 更新流程
+            return await _downloader.LoadRemoteManifestAsync(_settings.API, _settings.RemotePath, token: token);
+        }
 
-        /// <summary>
-        /// 自动判断来源并执行更新
-        /// </summary>
-        public async Task UpdateAsync(
-            IProgress<double>? progress = null,
-            Action<string>? callBack = null,
+        public Task UpdateAsync(IProgress<double>? progress = null, Action<string>? callBack = null,
             CancellationToken token = default)
-        {
-            if (!(await IsLoggedIn()))
-            {
-                throw new InvalidOperationException("请先登录。");
-            }
-            await  UpdateInternalAsync(progress, callBack, async () =>
-            {
-                var remote = await GetRemoteManifestAsync();
-                if (remote == null)
-                {
-                    Console.WriteLine("未获取到远程 manifest，更新终止。");
-                    return null;
-                }
-                return remote;
-            },
-            () => Task.FromResult(_downloader.LoadLocalManifest(_settings.ManifestFile))
-            , token);
-        }
-        public async Task UpdateAllAsync(
-            IProgress<double>? progress = null,
-            Action<string>? callBack = null,
+            => UpdateInternalAsync(false, progress, callBack, token);
+
+        public Task UpdateAllAsync(IProgress<double>? progress = null, Action<string>? callBack = null,
             CancellationToken token = default)
+            => UpdateInternalAsync(true, progress, callBack, token);
+
+        private async Task UpdateInternalAsync(bool repair, IProgress<double>? progress,
+            Action<string>? callBack, CancellationToken token)
         {
-            if (!(await IsLoggedIn()))
+            var remote = await GetRemoteManifestAsync(token)
+                ?? throw new InvalidDataException("未获取到远程清单，请检查项目是否已发布。");
+            var local = repair ? null : _downloader.LoadLocalManifest(_settings.ManifestFile);
+            var diff = GetDiff(local, remote);
+
+            // 下载器的完成信号只覆盖文件传输，更新成功还需要保存清单。
+            void ReportFile(string message)
             {
-                throw new InvalidOperationException("请先登录。");
+                if (message != "c") callBack?.Invoke(message);
             }
-            await UpdateInternalAsync(progress, callBack,
-                async () =>
-                {
-                    return await GetRemoteManifestAsync();
-                },
-                () => Task.FromResult<Manifest?>(null)
-                , token);
-        }
 
-
-        /// <summary>
-        /// 内部通用更新逻辑
-        /// </summary>
-        private async Task UpdateInternalAsync(
-    IProgress<double>? progress,
-    Action<string>? callBack,
-    Func<Task<Manifest?>>? getRemote,
-    Func<Task<Manifest?>>? getLocal,
-    CancellationToken token)
-        {
-            try
+            if (diff.Count > 0)
             {
-                if (getRemote == null)
-                {
-                    return; // 远程为空直接返回
-                }
+                if (_settings.UseCdn)
+                    await _downloader.DownloadFilesFromStaticAsync(_settings.ServerBaseUrl, _settings.RemotePath,
+                        _settings.LocalPath, diff, progress, ReportFile, token);
+                else
+                    await _downloader.DownloadFilesAsync(_settings.API, _settings.RemotePath,
+                        _settings.LocalPath, diff, progress, ReportFile, token);
+            }
 
-                var remote = await getRemote();
-                if (remote == null)
-                {
-                    return; // 远程 manifest 为 null，直接返回
-                }
-
-                var local = getLocal != null ? await getLocal() : null;
-
-                var diff = GetDiff(local, remote) ?? new List<Manifest.FileEntry>();
-
-                if (diff.Count > 0)
-                {
-                    // 执行文件下载
-                    switch (_settings.UseCdn)
-                    {
-                        case false:
-                            await _downloader.DownloadFilesAsync(
-                                _settings.API,
-                                _settings.RemotePath,
-                                _settings.LocalPath,
-                                diff,
-                                progress,
-                                callBack,
-                                token);
-                            break;
-
-                        case true:
-                            await _downloader.DownloadFilesFromStaticAsync(
-                                _settings.ServerBaseUrl,
-                                _settings.RemotePath,
-                                _settings.LocalPath,
-                                diff,
-                                progress,
-                                callBack,
-                                token);
-                            break;
-                    }
-                }
+            token.ThrowIfCancellationRequested();
+            if (local == null || string.CompareOrdinal(remote.Version, local.Version) > 0)
                 SaveManifest(remote);
-            }
-            finally
-            {
-                callBack?.Invoke("c");
-            }
+            if (diff.Count == 0) progress?.Report(100);
+            callBack?.Invoke("c");
         }
-
-
-        #endregion
-
-        #region 辅助方法
 
         private void SaveManifest(Manifest manifest)
         {
+            var path = _settings.ManifestFile;
+            var dir = Path.GetDirectoryName(path)!;
+            Directory.CreateDirectory(dir);
+            var temp = Path.Combine(dir, Path.GetRandomFileName() + ".tmp");
             try
             {
-                var dir = Path.GetDirectoryName(_settings.ManifestFile);
-                if (string.IsNullOrEmpty(dir)) return;
-
-                Directory.CreateDirectory(dir);
-                var json = JsonConvert.SerializeObject(manifest, Formatting.Indented);
-                File.WriteAllText(_settings.ManifestFile, json, Encoding.UTF8);
+                using (var writer = new StreamWriter(temp, false, Encoding.UTF8))
+                    new JsonSerializer { Formatting = Formatting.Indented }.Serialize(writer, manifest);
+                LauncherDownloader.MoveToTargetFile(temp, path);
             }
-            catch (Exception ex)
+            finally
             {
-                Console.WriteLine($"保存 manifest 失败：{ex.Message}");
+                File.Delete(temp);
             }
         }
 
-        private enum UpdateSource
-        {
-            API,
-            CDN
-        }
-
-        #endregion
+        public void Dispose() => _downloader.Dispose();
     }
 }

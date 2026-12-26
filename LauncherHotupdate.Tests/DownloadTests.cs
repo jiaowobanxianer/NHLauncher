@@ -142,6 +142,52 @@ public class DownloadTests : IDisposable
         Assert.Single(_root.GetFiles());
     }
 
+    [Theory]
+    [InlineData("good", true)]
+    [InlineData("oops", false)]
+    public async Task UpdaterOnlySignalsSuccessAfterSavingVerifiedFiles(string payload, bool valid)
+    {
+        var settings = LauncherSetting.CreateInstance();
+        settings.RemotePath = "test-" + Guid.NewGuid().ToString("N");
+        settings.API = Endpoint;
+        settings.UseCdn = true;
+        settings.ServerBaseUrl = "https://test.invalid";
+        var remote = new Manifest { Version = "20260102-100000", Files = [Entry("app.exe", "good"u8.ToArray())] };
+        var json = System.Text.Json.JsonSerializer.Serialize(new { message = System.Text.Json.JsonSerializer.Serialize(remote) });
+        using var client = new HttpClient(new Handler((request, _) => Task.FromResult(Response(
+            System.Text.Encoding.UTF8.GetBytes(request.Method == HttpMethod.Post ? json : payload)))));
+        using var updater = new LauncherUpdater(settings, new LauncherDownloader(client));
+        var completions = 0;
+        void Report(string message)
+        {
+            if (message != "c") return;
+            Assert.True(File.Exists(settings.ManifestFile));
+            Interlocked.Increment(ref completions);
+        }
+
+        try
+        {
+            if (valid)
+            {
+                await updater.UpdateAsync(callBack: Report);
+                Assert.Equal(1, completions);
+                Assert.False(await updater.HasUpdateAsync());
+                await updater.UpdateAllAsync(callBack: Report);
+                Assert.Equal(2, completions);
+            }
+            else
+            {
+                await Assert.ThrowsAsync<InvalidDataException>(() => updater.UpdateAsync(callBack: Report));
+                Assert.Equal(0, completions);
+                Assert.False(File.Exists(settings.ManifestFile));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(settings.LocalPath)) Directory.Delete(settings.LocalPath, true);
+        }
+    }
+
     private static Manifest.FileEntry Entry(string name, byte[] data)
         => new() { Path = name, Size = data.Length, Hash = Convert.ToHexString(SHA256.HashData(data)) };
 
