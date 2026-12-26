@@ -34,15 +34,17 @@ namespace NHLauncher.ViewModels
             Retry
         }
 
-        [ObservableProperty, NotifyPropertyChangedFor(nameof(CanLaunchPrevious))]
+        [ObservableProperty, NotifyPropertyChangedFor(nameof(CanLaunchPrevious), nameof(ShowCheckUpdate))]
         private LauncherButtonState currentButtonState;
         public bool CanLaunchPrevious => CurrentButtonState == LauncherButtonState.Update && !Downloading;
         [ObservableProperty] private Bitmap? imgAvatar;
         [ObservableProperty] private int downloadProgress;
         [ObservableProperty] private string downloadText = "开始下载";
-        [ObservableProperty] private int currentSettingIndex = -1;
-        [ObservableProperty, NotifyPropertyChangedFor(nameof(CanLaunchPrevious))]
+        [ObservableProperty, NotifyPropertyChangedFor(nameof(CanQueueSelected))] private int currentSettingIndex = -1;
+        [ObservableProperty, NotifyPropertyChangedFor(nameof(CanLaunchPrevious), nameof(CanQueueSelected), nameof(ShowCheckUpdate))]
         private bool downloading;
+        private bool _loggingOut;
+        public bool ShowCheckUpdate => !Downloading && !CanLaunchPrevious;
         [ObservableProperty] private bool uninstalling;
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(UninstallPromptVisible), nameof(UninstallDescription))]
@@ -82,6 +84,8 @@ namespace NHLauncher.ViewModels
         {
             this.owner = owner;
             this.manager = manager;
+            DownloadQueue = new ReadOnlyObservableCollection<DownloadJob>(_waiting);
+            _waiting.CollectionChanged += (_, _) => OnPropertyChanged(nameof(CanQueueSelected));
             Settings.CollectionChanged += (_, change) =>
             {
                 if (change.OldItems == null) return;
@@ -195,6 +199,7 @@ namespace NHLauncher.ViewModels
 
         public void ModifySetting(string projectId)
         {
+            if (Downloading) return;
             var setting = Settings.FirstOrDefault(x => x.ProjectId == projectId);
             if (setting != null)
                 new CreateNewProfileWindow(Settings, setting, this).Show();
@@ -265,9 +270,7 @@ namespace NHLauncher.ViewModels
         public Task RepairSetting(string projectId)
         {
             var setting = Settings.FirstOrDefault(x => x.ProjectId == projectId);
-            if (setting == null || Downloading || UninstallPromptVisible) return Task.CompletedTask;
-            LogMessages.Add("开始修复应用...");
-            return DownloadAsync(setting, full: true, repair: true);
+            return setting == null ? Task.CompletedTask : DownloadAsync(setting, repair: true);
         }
 
         partial void OnCurrentSettingIndexChanged(int oldValue, int newValue)
@@ -290,7 +293,8 @@ namespace NHLauncher.ViewModels
                 HasListing = info != null && !string.IsNullOrWhiteSpace(channel + info.Summary + info.Notice);
                 current.RefreshIcon();
                 ImgAvatar = current.AppIcon;
-                _ = UpdateButtonState(current);
+                if (Downloading) CurrentButtonState = LauncherButtonState.Checking;
+                else _ = UpdateButtonState(current);
                 LauncherButtonEnabled = true;
             }
             else
@@ -320,7 +324,7 @@ namespace NHLauncher.ViewModels
             if (current.Setting.InstallationPending || (CurrentButtonState != LauncherButtonState.Launch &&
                 CurrentButtonState != LauncherButtonState.OfflineLaunch))
             {
-                await DownloadAsync(current, full: CurrentButtonState == LauncherButtonState.Download);
+                await DownloadAsync(current);
                 return;
             }
 
@@ -376,25 +380,23 @@ namespace NHLauncher.ViewModels
             _downloadCancellation.Cancel();
         }
 
-        private async Task DownloadAsync(LauncherSettingWrapper setting, bool full, bool repair = false)
+        private async Task RunDownloadAsync(LauncherSettingWrapper setting, bool repair)
         {
-            ++_checkVersion;
             using var cancellation = _downloadCancellation = new CancellationTokenSource();
-            Downloading = true;
             DownloadProgress = 0;
             DownloadText = "正在获取清单...";
             var report = _activeProgress = new ProgressReport(this);
             try
             {
                 using var updater = new LauncherUpdater(setting.Setting, manager);
-                if (full)
+                if (repair || !File.Exists(ExecutablePath(setting)))
                     await updater.UpdateAllAsync(report, report.ReportFile, cancellation.Token);
                 else
                     await updater.UpdateAsync(report, report.ReportFile, cancellation.Token);
 
                 DownloadProgress = 100;
                 DownloadText = "下载完成！";
-                if (repair) LogMessages.Add("修复完成。");
+                LogMessages.Add($"{setting.ProjectId} {(repair ? "修复" : "下载")}完成。");
                 setting.RefreshIcon(force: true);
                 if (IsSelected(setting))
                 {
@@ -406,11 +408,12 @@ namespace NHLauncher.ViewModels
             {
                 DownloadProgress = 0;
                 DownloadText = repair ? "修复已取消。" : "下载已取消。";
-                LogMessages.Add(DownloadText + "重试时会复用已校验的文件。");
+                LogMessages.Add($"{setting.ProjectId} {DownloadText}重试时将复用已下载的内容。");
             }
             catch (Exception ex)
             {
-                OnError?.Invoke(ex.Message);
+                DownloadText = repair ? "修复失败。" : "下载失败。";
+                OnError?.Invoke($"{setting.ProjectId} {DownloadText}{ex.Message}");
             }
             finally
             {
@@ -421,7 +424,6 @@ namespace NHLauncher.ViewModels
                 _activeProgress = null;
                 _downloadCancellation = null;
                 CancelPending = false;
-                Downloading = false;
             }
         }
 
@@ -492,6 +494,7 @@ namespace NHLauncher.ViewModels
 
         public void AddAppCommand()
         {
+            if (Downloading) return;
             try
             {
                 new CreateNewProfileWindow(Settings, this).Show();
@@ -590,15 +593,20 @@ namespace NHLauncher.ViewModels
 
         public async Task LogoutCommand()
         {
-            if (Downloading || Redeeming || !IsLoggedIn) return;
-            ActivationCode = RedemptionStatus = "";
-            ++_sessionVersion;
-            ++_checkVersion;
-            var result = await manager.LogoutAsync();
-            UserName = "";
-            IsLoggedIn = false;
-            ReplaceCatalog(new List<LauncherSetting>());
-            if (result != "成功") OnError?.Invoke(result);
+            if (Downloading || Redeeming || _loggingOut || !IsLoggedIn) return;
+            _loggingOut = true;
+            try
+            {
+                ActivationCode = RedemptionStatus = "";
+                ++_sessionVersion;
+                ++_checkVersion;
+                var result = await manager.LogoutAsync();
+                UserName = "";
+                IsLoggedIn = false;
+                ReplaceCatalog(new List<LauncherSetting>());
+                if (result != "成功") OnError?.Invoke(result);
+            }
+            finally { _loggingOut = false; }
         }
 
         public void SetCommand()

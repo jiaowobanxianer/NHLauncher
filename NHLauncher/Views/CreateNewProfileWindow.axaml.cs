@@ -66,6 +66,12 @@ namespace NHLauncher
                 return;
             }
 
+            if (_mainViewModel.Downloading)
+            {
+                ValidationMessage.Text = "下载队列正在运行，请在结束后保存。";
+                return;
+            }
+
             if (_mainViewModel.UninstallPromptVisible)
             {
                 ValidationMessage.Text = "请先完成或取消卸载。";
