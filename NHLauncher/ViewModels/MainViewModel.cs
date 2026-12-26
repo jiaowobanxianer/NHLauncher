@@ -351,12 +351,14 @@ namespace NHLauncher.ViewModels
             else if (CurrentButtonState != LauncherButtonState.Launch && !(allowOptional && CanLaunchPrevious)) return;
             try
             {
-                Process.Start(new ProcessStartInfo
+                using var process = Process.Start(new ProcessStartInfo
                 {
                     FileName = ExecutablePath(current),
                     WorkingDirectory = AppContext.BaseDirectory,
                     UseShellExecute = true
                 });
+                if (process != null && CurrentButtonState != LauncherButtonState.OfflineLaunch)
+                    _ = manager.ReportLaunchAsync(current.Setting);
                 OnStart?.Invoke();
             }
             catch (Exception ex)

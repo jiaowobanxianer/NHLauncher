@@ -172,7 +172,9 @@ public class DownloadTests : IDisposable
         var file = Entry("app.exe", "new"u8.ToArray());
         file.Hash = file.Hash.ToLowerInvariant();
         await downloader.DownloadFilesAsync(Endpoint, "app", _root.FullName, [file]);
+        Assert.Equal(1, downloader.Transfers);
         await downloader.DownloadFilesAsync(Endpoint, "app", _root.FullName, [file]);
+        Assert.Equal(1, downloader.Transfers);
         Assert.Equal(1, requests);
         Assert.Equal("new", File.ReadAllText(path));
         Assert.Single(_root.GetFiles());

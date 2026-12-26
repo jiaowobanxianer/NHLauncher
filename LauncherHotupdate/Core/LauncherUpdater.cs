@@ -109,6 +109,7 @@ namespace LauncherHotupdate.Core
             var remote = await GetRemoteManifestAsync(token).ConfigureAwait(false);
             var local = LoadInstalledManifest(_settings.ManifestFile);
             var verifyAll = repair || _settings.InstallationPending;
+            var transfersBefore = _downloader.Transfers;
             var diff = GetDiff(verifyAll ? null : local, remote);
             var install = verifyAll || local == null || string.CompareOrdinal(remote.Version, local.Version) > 0;
             var marker = Path.Combine(_settings.LocalPath, LauncherSetting.PendingName);
@@ -141,6 +142,8 @@ namespace LauncherHotupdate.Core
                 if (local != null) RemoveObsoleteFiles(local, remote, token);
                 await SaveManifestAsync(remote, token).ConfigureAwait(false);
                 File.Delete(marker);
+                if (_manager != null && _downloader.Transfers > transfersBefore)
+                    _ = _manager.ReportActivityAsync(_settings, "download");
             }
             if (diff.Count == 0) progress?.Report(100);
             callBack?.Invoke("c");

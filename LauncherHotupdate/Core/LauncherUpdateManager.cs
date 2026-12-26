@@ -211,6 +211,22 @@ namespace LauncherHotupdate.Core
             return "兑换失败，请检查登录状态和服务端版本。";
         }
 
+        public Task ReportLaunchAsync(LauncherSetting setting) => ReportActivityAsync(setting, "launch");
+
+        internal async Task ReportActivityAsync(LauncherSetting setting, string activity)
+        {
+            // 仅在已登录的目录项目完成操作后上报一次。旧服务或网络异常不影响使用。
+            if (setting.CatalogId == null || setting.API != Endpoint) return;
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                using var form = BuildForm("activity", ("targetPath", setting.RemotePath), ("activity", activity));
+                using var response = await _httpClient.PostAsync(_endpoint, form, timeout.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException ||
+                ex is InvalidOperationException || ex is IOException) { }
+        }
+
         private class ProjectWrapper { public List<Project>? Projects { get; set; } }
 
         public void Dispose() => _httpClient.Dispose();

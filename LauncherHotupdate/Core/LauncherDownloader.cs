@@ -21,6 +21,8 @@ namespace LauncherHotupdate.Core
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private readonly bool _ownsClient;
         private bool _disposed;
+        private int _transfers;
+        internal int Transfers => Volatile.Read(ref _transfers);
 
         static LauncherDownloader()
         {
@@ -253,6 +255,7 @@ namespace LauncherHotupdate.Core
                         using var response = await getResponseAsync(file, ct);
                         response.EnsureSuccessStatusCode();
                         await WriteFileAsync(response, target, file, buffer, Advance, ct);
+                        Interlocked.Increment(ref _transfers);
                     }
                 }
                 catch
