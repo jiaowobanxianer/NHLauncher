@@ -10,6 +10,7 @@ namespace LauncherHotupdate.Core
 {
     public class LauncherUpdater : IDisposable
     {
+        public enum UpdateRequirement { None, Optional, Required }
         private readonly LauncherSetting _settings;
         private readonly LauncherDownloader _downloader;
         private readonly LauncherUpdateManager? _manager;
@@ -29,10 +30,14 @@ namespace LauncherHotupdate.Core
         }
 
         public async Task<bool> HasUpdateAsync()
+            => await CheckUpdateAsync().ConfigureAwait(false) != UpdateRequirement.None;
+
+        public async Task<UpdateRequirement> CheckUpdateAsync(CancellationToken token = default)
         {
-            var remote = await GetRemoteManifestAsync().ConfigureAwait(false);
+            var remote = await GetRemoteManifestAsync(token).ConfigureAwait(false);
             var local = LoadInstalledManifest(_settings.ManifestFile);
-            return HasUpdate(local, remote);
+            if (remote.RequiresUpdate(local?.Version)) return UpdateRequirement.Required;
+            return HasUpdate(local, remote) ? UpdateRequirement.Optional : UpdateRequirement.None;
         }
 
         public Manifest? LoadInstalledManifest(string path)
@@ -55,7 +60,7 @@ namespace LauncherHotupdate.Core
         public bool HasUpdate(Manifest? local, Manifest? remote, out List<Manifest.FileEntry>? diff)
         {
             diff = _downloader.Compare(remote, local);
-            return diff.Count > 0 || (remote != null && local != null &&
+            return diff.Count > 0 || remote?.RequiresUpdate(local?.Version) == true || (remote != null && local != null &&
                 string.CompareOrdinal(remote.Version, local.Version) > 0 && remote.Files.Count < local.Files.Count);
         }
 

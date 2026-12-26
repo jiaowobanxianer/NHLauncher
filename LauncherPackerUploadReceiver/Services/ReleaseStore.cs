@@ -156,7 +156,25 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
         }
     }
 
-    public async Task PublishAsync(Manifest manifest, Func<Task> register, CancellationToken token, string? rollbackFrom = null)
+    public async Task<Manifest> EditCurrentAsync(string? expected, Action<Manifest> edit, CancellationToken token)
+    {
+        Directory.CreateDirectory(_history);
+        using var gate = File.Open(Path.Combine(_history, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var current = Parse(await ReadAsync(token));
+        if (current.Version != expected) throw new InvalidDataException("当前版本已变化，请刷新后重试。");
+        edit(current);
+        var temp = Path.Combine(_history, Path.GetRandomFileName());
+        try
+        {
+            await File.WriteAllTextAsync(temp, JsonConvert.SerializeObject(current), token);
+            File.Move(temp, Current, overwrite: true);
+            return current;
+        }
+        finally { File.Delete(temp); }
+    }
+
+    public async Task PublishAsync(Manifest manifest, Func<Task> register, CancellationToken token,
+        string? rollbackFrom = null, bool required = false)
     {
         Directory.CreateDirectory(_history);
         using var gate = File.Open(Path.Combine(_history, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
@@ -170,6 +188,8 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
         }
         if (old != null && string.CompareOrdinal(manifest.Version, old.Version) <= 0)
             throw new InvalidDataException("新版本必须晚于当前线上版本，请重新生成清单。");
+        // 可选更新沿用上次的最低版本，不能通过跳过一次强制更新绕过它。
+        manifest.MinimumVersion = required ? manifest.Version : old?.MinimumVersion;
         await VerifyAsync(manifest, rollbackFrom == null ? old : manifest, token);
         var json = JsonConvert.SerializeObject(manifest);
         var next = Path.Combine(_history, Path.GetRandomFileName());

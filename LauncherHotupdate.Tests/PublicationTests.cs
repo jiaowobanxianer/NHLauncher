@@ -35,8 +35,8 @@ public class PublicationTests : IDisposable
 
     private Task<IActionResult> Call(string cmd, string target = Target, List<IFormFile>? files = null,
         string? free = null, string? apiKey = Key, string? user = null, string? projects = null,
-        string? version = null, string? current = null, int? days = null, string? code = null) =>
-        _api.HandleCommand(cmd, target, files, apiKey, user, null, projects, free, version, current, days, code);
+        string? version = null, string? current = null, int? days = null, string? code = null, bool? required = null) =>
+        _api.HandleCommand(cmd, target, files, apiKey, user, null, projects, free, version, current, days, code, required: required);
 
     [Fact]
     public async Task FirstPublicationRecognizesActualServerResponse()
@@ -145,6 +145,33 @@ public class PublicationTests : IDisposable
         var file = Assert.IsType<FileStreamResult>(await Call("download", Target + "/" + name, apiKey: null, version: version));
         using var reader = new StreamReader(file.FileStream);
         return await reader.ReadToEndAsync();
+    }
+
+    [Fact]
+    public async Task RequiredReleaseStillAppliesAfterAnOptionalUpdateAndCanBeClearedExplicitly()
+    {
+        const string v1 = "20261001-000001", v2 = "20261001-000002", v3 = "20261001-000003";
+        await SignIn();
+        await Call("upload", files: [Upload("game.bin", "same")]);
+        string Body(string v) => Index(v, ("game.bin", "same"));
+        Assert.IsType<OkObjectResult>(await Publish(Body(v1)));
+        Assert.IsType<OkObjectResult>(await Call("upload", files: [Upload("manifest.json", Body(v2))], required: true));
+        Assert.IsType<OkObjectResult>(await Publish(Body(v3)));
+        var reply = Assert.IsType<OkObjectResult>(await Call("getmanifest", apiKey: null));
+        var remote = (await ReadResponse(JsonSerializer.Serialize(reply.Value)))!;
+        Assert.Equal(v2, remote.MinimumVersion);
+        Assert.True(remote.RequiresUpdate(null));
+        Assert.True(remote.RequiresUpdate(v1));
+        Assert.False(remote.RequiresUpdate(v2));
+        using var updater = new LauncherUpdater(LauncherSetting.CreateInstance());
+        Assert.True(updater.HasUpdate(JsonSerializer.Deserialize<Manifest>(Body(v1)), remote));
+        Assert.IsType<UnauthorizedObjectResult>(await Call("setminimum", current: v3, required: false, apiKey: null));
+        Assert.IsType<BadRequestObjectResult>(await Call("setminimum", current: v2, required: false));
+        Assert.IsType<OkObjectResult>(await Call("setminimum", current: v3, required: false));
+        var history = Assert.IsType<OkObjectResult>(await Call("releases"));
+        Assert.Equal(JsonValueKind.Null, JsonSerializer.SerializeToElement(history.Value).GetProperty("minimumVersion").ValueKind);
+        Assert.IsType<OkObjectResult>(await Call("setminimum", current: v3, required: true));
+        Assert.Equal("same", await Download("game.bin"));
     }
 
     [Fact]

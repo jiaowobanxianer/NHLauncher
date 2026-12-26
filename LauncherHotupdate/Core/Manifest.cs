@@ -7,6 +7,9 @@ namespace LauncherHotupdate.Core
     public class Manifest
     {
         public string Version { get; set; } = string.Empty;
+        public string? MinimumVersion { get; set; }
+        public bool RequiresUpdate(string? installedVersion) => MinimumVersion != null &&
+            (!TryParseVersion(installedVersion ?? "", out _) || string.CompareOrdinal(installedVersion, MinimumVersion) < 0);
         [Newtonsoft.Json.JsonIgnore]
         public bool? PublishedFree { get; internal set; }
         public List<FileEntry> Files { get; set; } = new List<FileEntry>();
@@ -16,7 +19,9 @@ namespace LauncherHotupdate.Core
                 DateTimeStyles.None, out parsed);
 
         public bool IsUsable()
-            => TryParseVersion(Version, out _) && Files != null && Files.Count > 0 &&
+            => TryParseVersion(Version, out _) && (MinimumVersion == null ||
+               (TryParseVersion(MinimumVersion, out _) && string.CompareOrdinal(MinimumVersion, Version) <= 0)) &&
+               Files != null && Files.Count > 0 &&
                Files.TrueForAll(file => file != null && LauncherSetting.IsRelativePath(file.Path?.Replace('\\', '/') ?? "") &&
                    !string.Equals(file.Path, LauncherSetting.PendingName, StringComparison.OrdinalIgnoreCase) &&
                    file.Size >= 0 && file.Hash?.Length == 64 && IsDigest(file.Hash));

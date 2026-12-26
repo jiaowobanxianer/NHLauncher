@@ -36,7 +36,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             [FromForm] string? currentVersion = null,
             [FromForm] int? days = null,
             [FromForm] string? code = null,
-            [FromForm] string? listing = null)
+            [FromForm] string? listing = null,
+            [FromForm] bool? required = null)
         {
             if (string.IsNullOrWhiteSpace(cmd))
                 return BadRequest("缺少 cmd 参数");
@@ -56,7 +57,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 "setlisting" => await SetListingAsync(apiKey, targetPath ?? "", listing),
                 "redeem" => await RedeemAsync(code),
                 "getmanifest" => await GetProjectManifestAsync(targetPath ?? "", apiKey ?? ""),
-                "upload" => await UploadAsync(targetPath ?? "", files, apiKey, isFree ?? ""),
+                "upload" => await UploadAsync(targetPath ?? "", files, apiKey, isFree ?? "", required == true),
+                "setminimum" => await SetMinimumAsync(targetPath ?? "", apiKey, currentVersion, required),
                 "download" => await DownloadAsync(targetPath ?? "", version),
                 "releases" => await ReleaseHistoryAsync(targetPath ?? "", apiKey, false, null, null),
                 "rollback" => await ReleaseHistoryAsync(targetPath ?? "", apiKey, true, version, currentVersion),
@@ -350,7 +352,23 @@ namespace LauncherPakcerUploadReceiver.Controllers
             return Ok(new { hasManifest = false, message = "该项目未上传manifest" });
         }
 
-        private async Task<IActionResult> UploadAsync(string targetPath, List<IFormFile>? files, string? apiKey, string? isFree)
+        private async Task<IActionResult> SetMinimumAsync(string path, string? apiKey, string? version, bool? required)
+        {
+            if (string.IsNullOrWhiteSpace(_apiKey) || apiKey != _apiKey) return Unauthorized("管理密钥无效");
+            if (!TryNormalize(ref path) || required == null) return BadRequest("请指定项目和更新策略。");
+            var store = Store(path);
+            if (!System.IO.File.Exists(store.Current)) return NotFound("项目尚未发布");
+            try
+            {
+                var current = await store.EditCurrentAsync(version,
+                    m => m.MinimumVersion = required.Value ? m.Version : null, HttpContext.RequestAborted);
+                return Ok(new { minimumVersion = current.MinimumVersion });
+            }
+            catch (InvalidDataException ex) { return BadRequest(ex.Message); }
+            catch (IOException) { return Conflict("版本目录正忙，请刷新后重试。"); }
+        }
+
+        private async Task<IActionResult> UploadAsync(string targetPath, List<IFormFile>? files, string? apiKey, string? isFree, bool required)
         {
             if (apiKey != _apiKey) return Unauthorized("无权限");
             if (files == null || files.Count == 0) return BadRequest("没有文件上传");
@@ -382,7 +400,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
                     }
                     project.IsFreeAccess = string.IsNullOrEmpty(isFree) || isFree == "true";
                     await _db.SaveChangesAsync(token);
-                }, token);
+                }, token, required: required);
                 await transaction.CommitAsync();
                 return Ok(new { message = "发布成功", manifest.Version });
             }
@@ -404,7 +422,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 if (rollback)
                     return Ok(new { currentVersion = await store.RollbackAsync(version, currentVersion, token) });
                 var current = LauncherPackerUploadReceiver.Services.ReleaseStore.Parse(await store.ReadAsync(token));
-                return Ok(new { currentVersion = current.Version, versions = store.ArchivedVersions() });
+                return Ok(new { currentVersion = current.Version, minimumVersion = current.MinimumVersion, versions = store.ArchivedVersions() });
             }
             catch (Newtonsoft.Json.JsonException) { return BadRequest("历史清单格式无效"); }
             catch (InvalidDataException ex) { return BadRequest(ex.Message); }
