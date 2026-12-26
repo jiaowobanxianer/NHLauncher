@@ -43,6 +43,9 @@ input,textarea{width:100%;font-weight:400;min-width:0}
 #projects button[aria-current=true]{background:#e3f3f0;color:#035a52;border-color:#a8d8d1}
 #projects small{display:block;font-weight:400}
 #target{overflow-wrap:anywhere}
+summary{cursor:pointer;font-weight:600;font-size:15px}
+#listing label{margin-bottom:9px}
+textarea{resize:vertical}
 .fields{display:grid;gap:14px;grid-template-columns:1.5fr 1fr;margin:14px 0}
 section+section{margin-top:22px;border-top:1px solid #e1e9ec;padding-top:20px}
 #alert,#loginError{overflow-wrap:anywhere;margin-top:8px}
@@ -79,6 +82,18 @@ section+section{margin-top:22px;border-top:1px solid #e1e9ec;padding-top:20px}
 <section>
 <div class="row"><h2 id="title"></h2><span class="badge" id="access"></span><button class="end" id="toggle"></button></div>
 <div class="sub" id="target"></div>
+</section>
+<section>
+<details id="listing"><summary>应用资料与公告</summary>
+<label>显示名称<input id="displayName" maxlength="80" placeholder="留空沿用项目名"></label>
+<div class="fields">
+<label>平台<input id="platform" maxlength="40" placeholder="Windows"></label>
+<label>渠道<input id="channel" maxlength="40" placeholder="正式版、测试版等"></label>
+</div>
+<label>应用简介<textarea id="summary" rows="2" maxlength="1000"></textarea></label>
+<label>公告<textarea id="notice" rows="2" maxlength="1000" placeholder="客户端刷新应用列表后可见"></textarea></label>
+<button id="saveListing">保存资料</button>
+</details>
 </section>
 <section>
 <h3>授权与兑换</h3>
@@ -152,7 +167,7 @@ function renderList(){
     const query=$('search').value.trim().toLowerCase()
     $('projects').replaceChildren()
     for(const item of state.projects.filter(p=>(p.projectName+' '+p.targetPath).toLowerCase().includes(query))){
-        const btn=node('button',item.projectName)
+        const btn=node('button',item.listing?.displayName||item.projectName)
         btn.append(node('small',item.targetPath))
         btn.setAttribute('aria-current',String(item.id===project?.id))
         btn.onclick=()=>run(()=>choose(item))
@@ -166,7 +181,8 @@ async function choose(item) {
     clearCode()
     $('detail').hidden=!project
     if(!project)return
-    $('title').textContent=project.projectName
+    $('title').textContent=project.listing?.displayName||project.projectName
+    for(const name of fields)$(name).value=project.listing?.[name]||''
     $('target').textContent=project.targetPath
     $('access').textContent=project.isFreeAccess?'免费':'需授权'
     $('toggle').textContent=project.isFreeAccess?'设为需授权':'设为免费'
@@ -202,6 +218,15 @@ $('login').onsubmit=e=>{
     $('key').value=''
     run(refresh)
 }
+const fields=['displayName','platform','channel','summary','notice']
+$('saveListing').onclick=()=>run(async()=>{
+    const data=Object.fromEntries(fields.map(name=>[name,$(name).value.trim()]))
+    await api('setlisting',{targetPath:project.targetPath,listing:JSON.stringify(data)})
+    project.listing=data
+    $('title').textContent=data.displayName||project.projectName
+    renderList()
+    notify('资料已保存，用户下次刷新应用列表时可见。')
+})
 $('lock').onclick=()=>{ key='';clearCode();location.reload() }
 $('reload').onclick=()=>run(refresh)
 $('search').oninput=renderList

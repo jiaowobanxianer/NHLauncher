@@ -276,6 +276,24 @@ public class PublicationTests : IDisposable
         Assert.DoesNotContain((await _db.ProjectGrants.SingleAsync()).CodeDigest!, overview.GetRawText());
     }
 
+    [Fact]
+    public async Task ListingIsIndependentOfReleaseAndVisibleOnlyInPermittedCatalog()
+    {
+        _db.Projects.Add(new Launcher.Shared.Project { ProjectName = "Game", TargetPath = Target });
+        await SignIn();
+        var listing = JsonSerializer.Serialize(new { displayName = "My Game", channel = "Beta", notice = "Test notice" });
+        Task<IActionResult> Save(string? key) => _api.HandleCommand("setlisting", Target, null, key, null, null, null, null, listing: listing);
+        Assert.IsType<UnauthorizedObjectResult>(await Save(null));
+        Assert.IsType<OkObjectResult>(await Save(Key));
+        Assert.Equal(0, (await Catalog()).GetArrayLength());
+        await Call("setaccess", free: "true");
+        var project = JsonSerializer.Deserialize<Launcher.Shared.Project>((await Catalog())[0])!;
+        var item = Assert.Single(ProjectCatalog.Merge([], [project], "reader", "https://test.invalid"));
+        Assert.Equal("Test notice", item.Listing!.Notice);
+        Assert.Equal("Game.exe", item.AppName);
+        Assert.False(File.Exists(Path.Combine(_root.FullName, Target, "manifest.json")));
+    }
+
     private static async Task<Manifest?> ReadResponse(string json)
     {
         using var client = new HttpClient(new ResponseHandler(json));

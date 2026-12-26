@@ -68,6 +68,7 @@ namespace LauncherPakcerUploadReceiver.Data
             // ---------------- Project ----------------
             modelBuilder.Entity<Project>(entity =>
             {
+                entity.Ignore(p => p.Listing);
                 entity.HasKey(p => p.Id); // 明确主键
 
                 entity.Property(p => p.Id)

@@ -37,6 +37,8 @@ namespace LauncherHotupdate.Core
                 setting.CatalogId = project.Id;
                 setting.CatalogAccount = account;
                 setting.CatalogName = name;
+                setting.Listing = project.Listing;
+                if (!string.IsNullOrWhiteSpace(project.Listing?.Platform)) setting.Platform = project.Listing!.Platform!;
                 setting.API = endpoint;
                 setting.RemotePath = path;
                 if (previous == null) setting.UseCdn = false;

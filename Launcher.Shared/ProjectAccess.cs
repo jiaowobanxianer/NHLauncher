@@ -3,8 +3,18 @@ using System.Collections.Generic;
 
 namespace Launcher.Shared
 {
+    public sealed class ProjectListing
+    {
+        public string? DisplayName { get; set; }
+        public string? Platform { get; set; }
+        public string? Channel { get; set; }
+        public string? Summary { get; set; }
+        public string? Notice { get; set; }
+    }
+
     public class Project
     {
+        public ProjectListing? Listing { get; set; }
         public int Id { get; set; }
         public string ProjectName { get; set; } = string.Empty; // 游戏客户端名等
         public string TargetPath { get; set; } = string.Empty;  // 对应服务器路径

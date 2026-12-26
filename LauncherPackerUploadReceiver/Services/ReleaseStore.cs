@@ -11,6 +11,33 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
     private readonly string _objects = Path.Combine(root, ".nh-releases", "objects");
     private readonly string _history = Path.Combine(root, ".nh-releases", "versions");
     public string Current => Path.Combine(root, "manifest.json");
+    private string ListingPath => Path.Combine(root, ".nh-releases", "listing.json");
+
+    public async Task<Launcher.Shared.ProjectListing?> ListingAsync(CancellationToken token)
+    {
+        if (!File.Exists(ListingPath)) return null;
+        try
+        {
+            using var stream = new FileStream(ListingPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return JsonConvert.DeserializeObject<Launcher.Shared.ProjectListing>(await reader.ReadToEndAsync(token));
+        }
+        catch (JsonException) { return null; }
+        catch (IOException) { return null; }
+    }
+
+    public async Task SaveListingAsync(Launcher.Shared.ProjectListing listing, CancellationToken token)
+    {
+        var dir = Path.GetDirectoryName(ListingPath)!;
+        Directory.CreateDirectory(dir);
+        var temp = Path.Combine(dir, Path.GetRandomFileName());
+        try
+        {
+            await File.WriteAllTextAsync(temp, JsonConvert.SerializeObject(listing), token);
+            File.Move(temp, ListingPath, overwrite: true);
+        }
+        finally { File.Delete(temp); }
+    }
     private string Blob(string hash) => Path.Combine(_objects, hash.ToUpperInvariant());
 
     public async Task StageAsync(Stream source, CancellationToken token)

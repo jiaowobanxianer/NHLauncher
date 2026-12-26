@@ -15,6 +15,7 @@ namespace LauncherHotupdate.Core
         public int? CatalogId { get; set; }
         public string? CatalogAccount { get; set; }
         public string? CatalogName { get; set; }
+        public Launcher.Shared.ProjectListing? Listing { get; set; }
         /// <summary>
         /// 应用平台，默认为Win
         /// </summary>

@@ -37,6 +37,9 @@ namespace NHLauncher.ViewModels
         [ObservableProperty] private bool downloading;
         [ObservableProperty] private bool cancelPending;
         [ObservableProperty] private string? title = "NHLauncher";
+        [ObservableProperty] private bool hasListing;
+        [ObservableProperty] private string listingText = "";
+        [ObservableProperty] private string listingHeadline = "";
         [ObservableProperty] private string? userName;
         [ObservableProperty] private bool isLoggedIn;
         [ObservableProperty] private string activationCode = "";
@@ -193,7 +196,15 @@ namespace NHLauncher.ViewModels
             if (Settings.Count > 0 && newValue >= 0 && newValue < Settings.Count)
             {
                 var current = Settings[newValue];
-                Title = current.ProjectId;
+                var info = current.Setting.Listing;
+                Title = string.IsNullOrWhiteSpace(info?.DisplayName) ? current.ProjectId : info.DisplayName;
+                var channel = string.Join(" · ", new[] { info?.Platform, info?.Channel }.Where(s => !string.IsNullOrWhiteSpace(s)));
+                ListingHeadline = !string.IsNullOrWhiteSpace(info?.Notice) ? "公告  " + info.Notice
+                    : string.IsNullOrEmpty(channel) ? "查看应用详情" : channel;
+                ListingText = string.Join(Environment.NewLine + Environment.NewLine, new[] {
+                    Title, channel, info?.Summary, string.IsNullOrWhiteSpace(info?.Notice) ? null : "公告  " + info.Notice
+                }.Where(s => !string.IsNullOrWhiteSpace(s)));
+                HasListing = info != null && !string.IsNullOrWhiteSpace(channel + info.Summary + info.Notice);
                 current.RefreshIcon();
                 ImgAvatar = current.AppIcon;
                 _ = UpdateButtonState(current);
@@ -202,6 +213,8 @@ namespace NHLauncher.ViewModels
             else
             {
                 ImgAvatar = null;
+                HasListing = false;
+                ListingHeadline = ListingText = "";
                 Title = "NHLauncher";
                 LauncherButtonEnabled = false;
             }

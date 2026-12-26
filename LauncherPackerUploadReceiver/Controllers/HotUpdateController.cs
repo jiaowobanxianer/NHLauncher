@@ -35,7 +35,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             [FromForm] string? version = null,
             [FromForm] string? currentVersion = null,
             [FromForm] int? days = null,
-            [FromForm] string? code = null)
+            [FromForm] string? code = null,
+            [FromForm] string? listing = null)
         {
             if (string.IsNullOrWhiteSpace(cmd))
                 return BadRequest("缺少 cmd 参数");
@@ -52,6 +53,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 "revokepower" => await ChangeAccessAsync(userName, projectNames, apiKey, grant: false),
                 "issuecode" => await IssueCodeAsync(apiKey, targetPath, days),
                 "overview" => await OverviewAsync(apiKey),
+                "setlisting" => await SetListingAsync(apiKey, targetPath ?? "", listing),
                 "redeem" => await RedeemAsync(code),
                 "getmanifest" => await GetProjectManifestAsync(targetPath ?? "", apiKey ?? ""),
                 "upload" => await UploadAsync(targetPath ?? "", files, apiKey, isFree ?? ""),
@@ -177,12 +179,36 @@ namespace LauncherPakcerUploadReceiver.Controllers
             => _db.ProjectGrants.Where(g => g.UserId == userId && g.RevokedUtc == null &&
                 (g.ExpiresUtc == null || g.ExpiresUtc > now));
 
+        private async Task<IActionResult> SetListingAsync(string? apiKey, string path, string? json)
+        {
+            if (string.IsNullOrWhiteSpace(_apiKey) || apiKey != _apiKey) return Unauthorized("管理密钥无效");
+            if (!TryNormalize(ref path) || string.IsNullOrWhiteSpace(json)) return BadRequest("缺少项目路径或应用资料。");
+            if (!await _db.Projects.AnyAsync(p => p.TargetPath == path)) return NotFound("项目尚未发布。");
+            ProjectListing? data;
+            try { data = Newtonsoft.Json.JsonConvert.DeserializeObject<ProjectListing>(json); }
+            catch (Newtonsoft.Json.JsonException) { return BadRequest("应用资料格式无效。"); }
+            if (data == null || data.DisplayName?.Length > 80 || data.Channel?.Length > 40 ||
+                data.Platform?.Length > 40 || data.Notice?.Length > 1000 || data.Summary?.Length > 1000)
+                return BadRequest("请检查名称、平台、渠道、简介和公告的长度。");
+            await Store(path).SaveListingAsync(data, HttpContext.RequestAborted);
+            return Ok(new { message = "应用资料已保存" });
+        }
+
+        private async Task LoadListingsAsync(List<Project> projects)
+        {
+            foreach (var project in projects)
+            {
+                var path = project.TargetPath;
+                if (TryNormalize(ref path)) project.Listing = await Store(path).ListingAsync(HttpContext.RequestAborted);
+            }
+        }
+
         private async Task<IActionResult> OverviewAsync(string? apiKey)
         {
             if (string.IsNullOrWhiteSpace(_apiKey) || apiKey != _apiKey) return Unauthorized("管理密钥无效");
             var now = DateTime.UtcNow;
-            var projects = await _db.Projects.AsNoTracking().OrderBy(x => x.ProjectName).ThenBy(x => x.TargetPath)
-                .Select(x => new { x.Id, x.ProjectName, x.TargetPath, x.IsFreeAccess }).ToListAsync();
+            var projects = await _db.Projects.AsNoTracking().OrderBy(x => x.ProjectName).ThenBy(x => x.TargetPath).ToListAsync();
+            await LoadListingsAsync(projects);
             var accounts = await _db.Users.CountAsync();
             var trials = await _db.ProjectGrants.CountAsync(g => g.UserId != null && g.RevokedUtc == null && g.ExpiresUtc > now);
             var redeemed = await _db.ProjectGrants.CountAsync(g => g.UserId != null && g.CodeDigest != null);
@@ -258,8 +284,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             var projects = await _db.Projects
                 .Where(p => p.IsFreeAccess || ids.Contains(p.Id) || active.Any(g => g.ProjectId == p.Id))
                 .OrderBy(p => p.Id)
-                .Select(p => new { p.Id, p.ProjectName, p.TargetPath, p.IsFreeAccess })
-                .ToListAsync();
+                .AsNoTracking().ToListAsync();
+            await LoadListingsAsync(projects);
 
             return Ok(new { message = projects.Count > 0 ? $"共 {projects.Count} 个项目" : "该用户暂无项目", projects });
         }

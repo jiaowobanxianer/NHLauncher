@@ -330,6 +330,7 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 | `verify` | 验证会话 | 有效 Cookie |
 | `getprojects` | 获取免费及显式获授权的项目 | 有效 Cookie |
 | `overview` | 项目与账号、试用和兑换统计 | 管理 `apiKey` |
+| `setlisting` | 更新指定渠道的显示名称、平台、渠道、应用简介和公告。资料独立于程序版本，保存到项目的 `.nh-releases/listing.json` | 管理 `apiKey` |
 | `setaccess` | 按完整项目路径调整免费状态，`isFree` 传 true 或 false | 管理 `apiKey` |
 | `givepower` | 授予项目权限，`days` 可填 1 到 3650，留空为永久。已有永久授权不会自动缩短 | 管理 `apiKey` |
 | `revokepower` | 撤销用户的显式授权，免费项目仍可访问 | 管理 `apiKey` |
