@@ -119,7 +119,7 @@ namespace LauncherHotupdate.Core
             if (install)
             {
                 if (local != null) RemoveObsoleteFiles(local, remote, token);
-                SaveManifest(remote);
+                await SaveManifestAsync(remote, token).ConfigureAwait(false);
                 File.Delete(marker);
             }
             if (diff.Count == 0) progress?.Report(100);
@@ -189,7 +189,7 @@ namespace LauncherHotupdate.Core
             LauncherInstall.Start(_settings.LocalPath, manifest, startUpdater);
         }
 
-        private void SaveManifest(Manifest manifest)
+        private async Task SaveManifestAsync(Manifest manifest, CancellationToken token)
         {
             var path = _settings.ManifestFile;
             var dir = Path.GetDirectoryName(path)!;
@@ -199,7 +199,7 @@ namespace LauncherHotupdate.Core
             {
                 using (var writer = new StreamWriter(temp, false, Encoding.UTF8))
                     new JsonSerializer { Formatting = Formatting.Indented }.Serialize(writer, manifest);
-                LauncherDownloader.MoveToTargetFile(temp, path);
+                await LauncherDownloader.MoveToTargetFileAsync(temp, path, token).ConfigureAwait(false);
             }
             finally
             {

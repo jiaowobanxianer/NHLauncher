@@ -300,7 +300,7 @@ namespace LauncherHotupdate.Core
                 if (size != file.Size || !string.Equals(ManifestGenerator.FormatHash(hash.GetHashAndReset()), file.Hash, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException($"下载文件大小或 SHA-256 校验失败：{file.Path}");
 
-                MoveToTargetFile(temp, target);
+                await MoveToTargetFileAsync(temp, target, token).ConfigureAwait(false);
             }
             catch
             {
@@ -336,7 +336,32 @@ namespace LauncherHotupdate.Core
             }
         }
 
-        internal static void MoveToTargetFile(string tempFile, string targetFile)
+        internal static async Task MoveToTargetFileAsync(string tempFile, string targetFile, CancellationToken token)
+        {
+            // Windows 上旧文件可能正由其他进程短暂读取。仅在临时文件和原文件均存在时重试替换。
+            for (var attempt = 0; ; attempt++)
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    MoveToTargetFile(tempFile, targetFile);
+                    return;
+                }
+                catch (IOException ex) when (attempt < 4 && Path.DirectorySeparatorChar == '\\' &&
+                    IsSharingError(ex) && File.Exists(tempFile) && File.Exists(targetFile))
+                {
+                    await Task.Delay(50 << attempt, token).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private static bool IsSharingError(IOException ex)
+        {
+            var code = ex.HResult & 0xffff;
+            return code == 32 || code == 33 || code == 1175; // sharing violation, lock violation, unable to remove replaced
+        }
+
+        private static void MoveToTargetFile(string tempFile, string targetFile)
         {
             if (File.Exists(targetFile))
             {

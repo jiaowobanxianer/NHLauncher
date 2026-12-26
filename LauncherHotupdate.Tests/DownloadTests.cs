@@ -122,6 +122,42 @@ public class DownloadTests : IDisposable
     }
 
     [Fact]
+    public async Task ReplacementWaitsForTransientWindowsReadLock()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var temp = Path.Combine(_root.FullName, "verified.tmp");
+        var path = Path.Combine(_root.FullName, "manifest.json");
+        File.WriteAllText(temp, "new");
+        File.WriteAllText(path, "old");
+        Task replacement;
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            replacement = LauncherDownloader.MoveToTargetFileAsync(temp, path, CancellationToken.None);
+            Assert.False(replacement.IsCompleted);
+            Assert.Equal("old", File.ReadAllText(path));
+        }
+        await replacement;
+        Assert.Equal("new", File.ReadAllText(path));
+        Assert.False(File.Exists(temp));
+    }
+
+    [Fact]
+    public async Task CancellationWhileWaitingForWindowsReadLockPreservesOriginal()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var temp = Path.Combine(_root.FullName, "verified.tmp");
+        var path = Path.Combine(_root.FullName, "game.dll");
+        File.WriteAllText(temp, "new");
+        File.WriteAllText(path, "old");
+        using var locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var cancel = new CancellationTokenSource();
+        var replacement = LauncherDownloader.MoveToTargetFileAsync(temp, path, cancel.Token);
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => replacement);
+        Assert.Equal("old", File.ReadAllText(path));
+    }
+
+    [Fact]
     public async Task AValidFileReplacesTheOldFileAndIsSkippedOnRepair()
     {
         var path = Path.Combine(_root.FullName, "app.exe");
