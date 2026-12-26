@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 
 namespace LauncherHotupdate.Core
 {
-    public class LauncherUpdateManager : IDisposable
+    public partial class LauncherUpdateManager : IDisposable
     {
         private readonly HttpClient _httpClient;
         private readonly CookieContainer _cookieContainer;
@@ -135,21 +135,36 @@ namespace LauncherHotupdate.Core
 
         public async Task<(bool, string?)> VerifyAsync(CancellationToken token = default)
         {
+            var session = await GetSessionAsync(token).ConfigureAwait(false);
+            return (session.state == SessionState.Online, session.account);
+        }
+
+        public enum SessionState { Invalid, Online, Unreachable }
+
+        public async Task<(SessionState state, string? account)> GetSessionAsync(CancellationToken token = default)
+        {
             token.ThrowIfCancellationRequested();
+            var authData = LoadAuthData();
+            if (authData == null || string.IsNullOrEmpty(authData.Token)) return (SessionState.Invalid, null);
             try
             {
-                var authData = LoadAuthData();
-                if (string.IsNullOrEmpty(authData?.Token)) return (false, null);
                 UpdateAuthCookie(authData.Token);
 
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
                 cts.CancelAfter(TimeSpan.FromSeconds(5));
                 using var form = BuildForm("verify");
                 using var resp = await _httpClient.PostAsync(_endpoint, form, cts.Token).ConfigureAwait(false);
-                return (resp.IsSuccessStatusCode, authData.UserName);
+                if (resp.IsSuccessStatusCode) return (SessionState.Online, authData.UserName);
+                if (resp.StatusCode == HttpStatusCode.Unauthorized || resp.StatusCode == HttpStatusCode.Forbidden)
+                    ClearOfflineAccess();
+                return (SessionState.Invalid, null);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-            catch { return (false, null); }
+            catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException)
+            {
+                return (SessionState.Unreachable, authData.UserName);
+            }
+            catch { return (SessionState.Invalid, null); }
         }
 
         public async Task<(string? error, List<Project>? projects)> GetProjectsAsync()
@@ -164,12 +179,18 @@ namespace LauncherHotupdate.Core
                 using var form = BuildForm("getprojects");
                 using var resp = await _httpClient.PostAsync(_endpoint, form, cts.Token);
 
-                if (!resp.IsSuccessStatusCode) return ($"获取项目失败：{resp.StatusCode}", null);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    if (resp.StatusCode == HttpStatusCode.Unauthorized || resp.StatusCode == HttpStatusCode.Forbidden)
+                        ClearOfflineAccess();
+                    return ($"获取项目失败：{resp.StatusCode}", null);
+                }
 
                 var json = await resp.Content.ReadAsStringAsync();
                 var wrapper = JsonConvert.DeserializeObject<ProjectWrapper>(json);
                 if (wrapper?.Projects == null)
                     return ("服务端未返回项目列表，请稍后重试。", null);
+                PruneOfflineAccess(wrapper.Projects);
                 return (null, wrapper.Projects);
             }
             catch (TaskCanceledException) { return ("请求超时（服务未启动或网络异常）", null); }
@@ -228,6 +249,7 @@ namespace LauncherHotupdate.Core
 
         private void DeleteAuthData()
         {
+            ClearOfflineAccess();
             if (File.Exists(_authFilePath))
             {
                 try { File.Delete(_authFilePath); } catch { }

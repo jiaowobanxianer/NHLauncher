@@ -70,11 +70,26 @@ namespace LauncherHotupdate.Core
         public async Task<Manifest> GetRemoteManifestAsync(CancellationToken token = default)
         {
             token.ThrowIfCancellationRequested();
-            if (_manager != null && !(await _manager.IsLoggedIn(token).ConfigureAwait(false)).isLoggedIn)
-                throw new InvalidOperationException("请先登录。");
-
-            var remote = await _downloader.LoadRemoteManifestAsync(_settings.API, _settings.RemotePath, token: token)
-                .ConfigureAwait(false);
+            if (_manager != null)
+            {
+                var session = await _manager.GetSessionAsync(token).ConfigureAwait(false);
+                if (session.state == LauncherUpdateManager.SessionState.Unreachable)
+                    throw new System.Net.Http.HttpRequestException("暂时无法连接登录服务。");
+                if (session.state != LauncherUpdateManager.SessionState.Online)
+                    throw new InvalidOperationException("请先登录。");
+            }
+            Manifest? remote;
+            try
+            {
+                remote = await _downloader.LoadRemoteManifestAsync(_settings.API, _settings.RemotePath, token: token)
+                    .ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                _manager?.RememberOfflineAccess(_settings, null);
+                throw;
+            }
+            _manager?.RememberOfflineAccess(_settings, remote?.IsUsable() == true ? remote : null);
             if (remote == null) throw new InvalidDataException("未获取到远程清单，请检查项目是否已发布。");
             if (!remote.IsUsable()) throw new InvalidDataException("远程清单缺少有效的版本或文件信息。");
             return remote;

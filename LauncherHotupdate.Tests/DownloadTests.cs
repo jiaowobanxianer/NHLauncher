@@ -382,6 +382,59 @@ public class DownloadTests : IDisposable
     }
 
     [Fact]
+    public void OfflineAccessIsBoundToSessionChannelProgramAndInstalledVersion()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var auth = Path.Combine(_root.FullName, "auth.json");
+        File.WriteAllText(auth, """{"UserName":"demo","Token":"first"}""");
+        using var manager = new LauncherUpdateManager(new Uri(Endpoint), _root.FullName);
+        var settings = TestProject();
+        settings.API = manager.Endpoint;
+        settings.CatalogId = 7;
+        settings.CatalogAccount = "demo";
+        var folder = Directory.CreateDirectory(settings.LocalPath);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder.FullName, settings.AppName), "sample");
+            var local = ManifestGenerator.GenerateManifest(folder.FullName, settings.ManifestFile);
+            local.OfflineUntilUtc = DateTime.UtcNow.AddHours(1);
+            local.MinimumVersion = local.Version;
+            manager.RememberOfflineAccess(settings, local);
+            using var again = new LauncherUpdateManager(new Uri(Endpoint), _root.FullName);
+            Assert.Equal(local.OfflineUntilUtc, again.OfflineExpiry(settings));
+            settings.CatalogAccount = "other";
+            Assert.Null(manager.OfflineExpiry(settings));
+            settings.CatalogAccount = "demo";
+            settings.CatalogId = 8;
+            Assert.Null(manager.OfflineExpiry(settings));
+            settings.CatalogId = 7;
+            var other = settings.Copy();
+            other.AppName = "changed.exe";
+            File.WriteAllText(Path.Combine(folder.FullName, other.AppName), "other");
+            Assert.Null(manager.OfflineExpiry(other));
+            File.WriteAllText(Path.Combine(folder.FullName, LauncherSetting.PendingName), "");
+            Assert.Null(manager.OfflineExpiry(settings));
+            File.Delete(Path.Combine(folder.FullName, LauncherSetting.PendingName));
+            local.MinimumVersion = "20991231-235959";
+            manager.RememberOfflineAccess(settings, local);
+            Assert.Null(manager.OfflineExpiry(settings));
+            local.MinimumVersion = null;
+            local.OfflineUntilUtc = DateTime.UtcNow.AddMinutes(-1);
+            manager.RememberOfflineAccess(settings, local);
+            Assert.Null(manager.OfflineExpiry(settings));
+            local.OfflineUntilUtc = DateTime.UtcNow.AddMinutes(1);
+            manager.RememberOfflineAccess(settings, local);
+            Assert.NotNull(manager.OfflineExpiry(settings));
+            manager.RememberOfflineAccess(settings, null);
+            Assert.Null(manager.OfflineExpiry(settings));
+            manager.RememberOfflineAccess(settings, local);
+            File.WriteAllText(auth, """{"UserName":"demo","Token":"second"}""");
+            Assert.Null(manager.OfflineExpiry(settings));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
     public void UninstallRemovesOnlyUnchangedFilesAndLeavesUserFiles()
     {
         var settings = TestProject();

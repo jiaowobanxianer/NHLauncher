@@ -78,6 +78,8 @@ namespace LauncherHotupdate.Core
 
             using var request = new HttpRequestMessage(HttpMethod.Post, api) { Content = form };
             using var response = await _httpClient.SendAsync(request, token).ConfigureAwait(false);
+            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized || response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+                throw new UnauthorizedAccessException("登录已失效或项目未授权。");
             if (!response.IsSuccessStatusCode)
             {
                 throw new Exception($"获取 manifest 失败: {await response.Content.ReadAsStringAsync()}");
