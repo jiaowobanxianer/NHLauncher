@@ -221,7 +221,9 @@ launcher/
 
 服务端文件根目录为 **ContentRootPath 的父目录**，然后拼接请求的 `targetPath`。例如服务内容根目录为 `/srv/launcher/api`，上传路径为 `MyGame/Win`，实际文件存放在 `/srv/launcher/MyGame/Win`。
 
-当前服务端没有启用静态文件分发中间件。使用 CDN 模式时，需要通过单独的静态文件服务或反向代理提供以下地址对应的文件：
+上传的应用文件保存在项目目录下的 `.nh-releases/objects`，按 SHA-256 去重。上传普通文件只会暂存内容。提交根清单时，服务端检查版本递增、路径、摘要和长度，所有文件齐备后才切换 `manifest.json`。旧版清单和原目录仍可读取，首次增量发布会导入新清单继续引用的旧文件。请保留原目录和 `.nh-releases` 的备份，暂存文件与历史版本暂不自动清除。
+
+API 按生效清单解析文件并流式返回。CDN 需要单独按发布产物的原相对路径同步，不能把服务端对象目录直接用作静态镜像。静态服务需要提供以下地址对应的文件。
 
 ```text
 {ServerBaseUrl}/{RemotePath}/{File.Path}
@@ -321,7 +323,7 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 | `givepower` | 为用户添加项目权限 | 管理 `apiKey` |
 | `revokepower` | 撤销用户的显式授权，免费项目仍可访问 | 管理 `apiKey` |
 | `getmanifest` | 获取清单，响应 `message` 中包含清单 JSON 字符串 | 管理 `apiKey`，或有效会话及项目访问权限 |
-| `upload` | 上传文件并登记项目 | 管理 `apiKey` |
+| `upload` | 暂存文件，最后提交清单时登记项目并切换版本 | 管理 `apiKey` |
 | `download` | 下载项目文件 | 有效会话及项目访问权限 |
 
 账户注册与登录的密码处理应复用 `Launcher.Shared.PasswordHelper` 和现有客户端流程，不要自行假定接口接收原始明文密码。默认登录会话有效期为 7 天。

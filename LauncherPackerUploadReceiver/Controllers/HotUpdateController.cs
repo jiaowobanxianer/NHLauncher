@@ -13,8 +13,10 @@ namespace LauncherPakcerUploadReceiver.Controllers
         private readonly string _apiKey;
         private readonly LauncherDbContext _db;
 
-        public HotUpdateController(IOptions<UploadSettings> options, LauncherDbContext db)
+        public HotUpdateController(IOptions<UploadSettings> options, LauncherDbContext db,
+            Microsoft.Extensions.Caching.Memory.IMemoryCache? cache = null)
         {
+            _cache = cache;
             _apiKey = options.Value.ApiKey;
             _db = db;
         }
@@ -202,27 +204,26 @@ namespace LauncherPakcerUploadReceiver.Controllers
 
         #region 文件操作
 
+        private readonly Microsoft.Extensions.Caching.Memory.IMemoryCache? _cache;
+
         private async Task<IActionResult> GetProjectManifestAsync(string targetPath, string apiKey = "")
         {
+            if (!TryNormalize(ref targetPath)) return BadRequest("项目路径无效");
             if (apiKey != _apiKey)
             {
                 var user = await GetUserFromTokenAsync();
                 if (user == null) return Unauthorized("未登录或登录已过期");
-                if (!await IsUserAuthorizedForPathAsync(user, targetPath)) return StatusCode(403, "无权访问该项目");
+                if (await AccessibleProjectAsync(user, targetPath) != targetPath) return StatusCode(403, "无权访问该项目");
             }
 
-            if (targetPath.Contains("..")) return BadRequest("非法路径");
-
-            await Task.Yield();
-            string manifestFilePath = Path.Combine(GetPath(ref targetPath), "manifest.json");
-            if (System.IO.File.Exists(manifestFilePath))
+            var store = Store(targetPath);
+            if (System.IO.File.Exists(store.Current))
             {
                 var isFree = await _db.Projects.Where(p => p.TargetPath == targetPath)
                     .Select(p => (bool?)p.IsFreeAccess).FirstOrDefaultAsync();
-                return Ok(new { hasManifest = true, isFree, message = await System.IO.File.ReadAllTextAsync(manifestFilePath) });
+                return Ok(new { hasManifest = true, isFree, message = await store.ReadAsync(HttpContext.RequestAborted) });
             }
 
-            // 保留旧发布工具可以识别的提示，新客户端使用独立的状态字段。
             return Ok(new { hasManifest = false, message = "该项目未上传manifest" });
         }
 
@@ -230,89 +231,79 @@ namespace LauncherPakcerUploadReceiver.Controllers
         {
             if (apiKey != _apiKey) return Unauthorized("无权限");
             if (files == null || files.Count == 0) return BadRequest("没有文件上传");
-            if (targetPath.Contains("..")) return BadRequest("非法路径");
+            if (!TryNormalize(ref targetPath)) return BadRequest("项目路径无效");
 
-            string basePath = GetPath(ref targetPath);
-
-            foreach (var file in files)
+            var store = Store(targetPath);
+            var token = HttpContext.RequestAborted;
+            var index = files.Where(f => f.FileName.Equals("manifest.json", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (index.Count > 1) return BadRequest("请只提交一份清单");
+            foreach (var file in files.Except(index))
             {
-                string restoredPath = file.FileName.Replace("___", Path.DirectorySeparatorChar.ToString());
-                string filePath = Path.Combine(basePath, restoredPath);
-                Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
-
-                using var stream = new FileStream(filePath, FileMode.Create);
-                await file.CopyToAsync(stream);
+                await using var stream = file.OpenReadStream();
+                await store.StageAsync(stream, token);
             }
+            if (index.Count == 0) return Ok(new { message = "文件已暂存", count = files.Count });
 
-            var free = string.IsNullOrEmpty(isFree);
-            // 注册项目
-            var project = await _db.Projects.FirstOrDefaultAsync(p => p.TargetPath == targetPath);
-            if (project == null)
+            try
             {
-                var projectName = targetPath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).First();
-                project = new Project { ProjectName = projectName, TargetPath = targetPath, IsFreeAccess = free };
-                _db.Projects.Add(project);
+                using var reader = new StreamReader(index[0].OpenReadStream());
+                var manifest = LauncherPackerUploadReceiver.Services.ReleaseStore.Parse(await reader.ReadToEndAsync(token));
+                await using var transaction = await _db.Database.BeginTransactionAsync(token);
+                await store.PublishAsync(manifest, async () =>
+                {
+                    var project = await _db.Projects.SingleOrDefaultAsync(p => p.TargetPath == targetPath, token);
+                    if (project == null)
+                    {
+                        project = new Project { ProjectName = targetPath.Split('/')[0], TargetPath = targetPath };
+                        _db.Projects.Add(project);
+                    }
+                    project.IsFreeAccess = string.IsNullOrEmpty(isFree) || isFree == "true";
+                    await _db.SaveChangesAsync(token);
+                }, token);
+                await transaction.CommitAsync();
+                return Ok(new { message = "发布成功", manifest.Version });
             }
-            else
-            {
-                // 如果项目已存在则允许更新是否免费
-                project.IsFreeAccess = free;
-                _db.Projects.Update(project);
-            }
-            await _db.SaveChangesAsync();
-
-            float totalMB = files.Sum(f => f.Length) / 1024f / 1024f;
-            return Ok(new { message = $"上传成功，共 {files.Count} 个文件，总大小 {totalMB:F2} MB", count = files.Count });
+            catch (Newtonsoft.Json.JsonException) { return BadRequest("清单不是有效的 JSON"); }
+            catch (InvalidDataException ex) { return BadRequest(ex.Message); }
+            catch (IOException) { return Conflict("发布目录正忙或无法写入，请检查后重试。"); }
         }
 
         private async Task<IActionResult> DownloadAsync(string targetPath)
         {
             var user = await GetUserFromTokenAsync();
             if (user == null) return Unauthorized("未登录或登录已过期");
-            if (!await IsUserAuthorizedForPathAsync(user, targetPath)) return StatusCode(403, "无权访问该项目");
-
-            if (string.IsNullOrWhiteSpace(targetPath) || targetPath.Contains("..")) return BadRequest("非法路径");
-
-            targetPath = targetPath.Replace("\\", Path.DirectorySeparatorChar.ToString())
-                                   .Replace("/", Path.DirectorySeparatorChar.ToString());
-
-            string filePath = GetPath(ref targetPath);
-            if (!System.IO.File.Exists(filePath)) return NotFound("文件不存在");
-
-            var memory = new MemoryStream();
-            using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
-            {
-                await stream.CopyToAsync(memory);
-            }
-
-            memory.Position = 0;
-            return File(memory, "application/octet-stream", Path.GetFileName(filePath));
+            if (!TryNormalize(ref targetPath)) return BadRequest("文件路径无效");
+            var project = await AccessibleProjectAsync(user, targetPath);
+            if (project == null || project.Length >= targetPath.Length) return StatusCode(403, "无权访问该项目");
+            var relative = targetPath[(project.Length + 1)..];
+            var path = await Store(project).ResolveAsync(relative, HttpContext.RequestAborted);
+            if (path == null || !System.IO.File.Exists(path)) return NotFound("文件不存在");
+            return File(System.IO.File.OpenRead(path), "application/octet-stream", Path.GetFileName(relative));
         }
 
-        private async Task<bool> IsUserAuthorizedForPathAsync(UserAccount user, string targetPath)
+        private async Task<string?> AccessibleProjectAsync(UserAccount user, string path)
         {
-            // 匹配最具体的项目目录，避免同名渠道之间互相继承权限。
-            var path = targetPath.Replace('\\', '/').Trim('/');
             var ancestors = new List<string> { path };
             for (var i = path.IndexOf('/'); i >= 0; i = path.IndexOf('/', i + 1))
                 ancestors.Add(path[..i]);
             var project = await _db.Projects.AsNoTracking()
                 .Where(p => ancestors.Contains(p.TargetPath.Replace("\\", "/").Trim('/')))
                 .OrderByDescending(p => p.TargetPath.Length)
-                .Select(p => new { p.Id, p.IsFreeAccess }).FirstOrDefaultAsync();
-            return project != null && (project.IsFreeAccess || user.AccessibleProjectIds.Contains(project.Id));
+                .Select(p => new { p.Id, p.TargetPath, p.IsFreeAccess }).FirstOrDefaultAsync();
+            return project != null && (project.IsFreeAccess || user.AccessibleProjectIds.Contains(project.Id))
+                ? project.TargetPath.Replace('\\', '/').Trim('/') : null;
         }
 
-
-        private static string GetPath(ref string targetPath)
+        private static bool TryNormalize(ref string path)
         {
-            string parentDir = Directory.GetParent(Program.ContentRootPath!)!.FullName;
-            targetPath = targetPath.TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            string basePath = Path.Combine(parentDir, targetPath);
-            Directory.CreateDirectory(Path.GetDirectoryName(basePath)!);
-            return basePath;
+            path = path.Replace('\\', '/').TrimEnd('/');
+            return !Path.IsPathRooted(path) && !path.Contains(':') && path.Split('/').All(part =>
+                !string.IsNullOrWhiteSpace(part) && part.TrimEnd(' ', '.') == part &&
+                !part.Equals(".nh-releases", StringComparison.OrdinalIgnoreCase));
         }
 
+        private LauncherPackerUploadReceiver.Services.ReleaseStore Store(string path)
+            => new(Path.Combine(Directory.GetParent(Program.ContentRootPath!)!.FullName, path), _cache);
         #endregion
     }
 

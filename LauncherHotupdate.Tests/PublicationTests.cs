@@ -120,6 +120,73 @@ public class PublicationTests : IDisposable
         Assert.Equal(403, Assert.IsType<ObjectResult>(await Call("getmanifest", "Game/Beta", apiKey: null)).StatusCode);
     }
 
+    private static IFormFile Upload(string name, string data)
+    {
+        var bytes = Encoding.UTF8.GetBytes(data);
+        return new FormFile(new MemoryStream(bytes), 0, bytes.Length, "files", name);
+    }
+
+    private static string Index(string version, params (string Path, string Value)[] items)
+        => JsonSerializer.Serialize(new Manifest
+        {
+            Version = version,
+            Files = items.Select(item => new Manifest.FileEntry
+            {
+                Path = item.Path, Size = Encoding.UTF8.GetByteCount(item.Value),
+                Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(item.Value)))
+            }).ToList()
+        });
+
+    private Task<IActionResult> Publish(string json) => Call("upload", files: [Upload("manifest.json", json)]);
+
+    private async Task<string> Download(string name)
+    {
+        var file = Assert.IsType<FileStreamResult>(await Call("download", Target + "/" + name, apiKey: null));
+        using var reader = new StreamReader(file.FileStream);
+        return await reader.ReadToEndAsync();
+    }
+
+    [Fact]
+    public async Task OnlyVerifiedCompletePublicationsBecomeVisible()
+    {
+        await SignIn();
+        var first = Index("20260302-010101", ("game.bin", "old"), ("sub/data.dat", "constant"));
+        Assert.IsType<OkObjectResult>(await Call("upload", files: [Upload("game.bin", "old"), Upload("sub___data.dat", "constant")]));
+        Assert.Equal(0, (await Catalog()).GetArrayLength());
+        Assert.IsType<OkObjectResult>(await Publish(first));
+        Assert.Equal("old", await Download("game.bin"));
+
+        Assert.IsType<OkObjectResult>(await Call("upload", files: [Upload("game.bin", "new")], free: "123"));
+        Assert.Equal("old", await Download("game.bin"));
+        var broken = Index("20260302-010102", ("game.bin", "wrong"));
+        Assert.IsType<BadRequestObjectResult>(await Publish(broken));
+        Assert.Equal("old", await Download("game.bin"));
+        var second = Index("20260302-010102", ("game.bin", "new"), ("sub/data.dat", "constant"));
+        Assert.IsType<OkObjectResult>(await Publish(second));
+        Assert.Equal("constant", await Download("sub/data.dat"));
+        Assert.Equal("new", await Download("game.bin"));
+        Assert.IsType<BadRequestObjectResult>(await Publish(first));
+        Assert.Equal("new", await Download("game.bin"));
+        Assert.IsType<OkObjectResult>(await Publish(Index("20260302-010103", ("game.bin", "new"))));
+        Assert.IsType<NotFoundObjectResult>(await Call("download", Target + "/sub/data.dat", apiKey: null));
+    }
+
+    [Fact]
+    public async Task LegacyProjectCanPublishAnIncrementWithoutResendingOldFiles()
+    {
+        _db.Projects.Add(new Launcher.Shared.Project { ProjectName = "Game", TargetPath = Target, IsFreeAccess = true });
+        await SignIn();
+        var folder = _root.CreateSubdirectory(Target).FullName;
+        File.WriteAllText(Path.Combine(folder, "manifest.json"), Index("20260101-010101", ("a.dat", "legacy")));
+        File.WriteAllText(Path.Combine(folder, "a.dat"), "legacy");
+        Assert.Equal("legacy", await Download("a.dat"));
+        await Call("upload", files: [Upload("b.dat", "second")]);
+        Assert.IsType<OkObjectResult>(await Publish(Index("20260101-010102", ("a.dat", "legacy"), ("b.dat", "second"))));
+        File.WriteAllText(Path.Combine(folder, "a.dat"), "later");
+        Assert.Equal("legacy", await Download("a.dat"));
+        Assert.Equal("second", await Download("b.dat"));
+    }
+
     private static async Task<Manifest?> ReadResponse(string json)
     {
         using var client = new HttpClient(new ResponseHandler(json));

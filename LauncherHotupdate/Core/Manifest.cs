@@ -15,11 +15,18 @@ namespace LauncherHotupdate.Core
             => DateTime.TryParseExact(version, "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out parsed);
 
-        internal bool IsUsable()
+        public bool IsUsable()
             => TryParseVersion(Version, out _) && Files != null && Files.Count > 0 &&
                Files.TrueForAll(file => file != null && LauncherSetting.IsRelativePath(file.Path?.Replace('\\', '/') ?? "") &&
                    !string.Equals(file.Path, LauncherSetting.PendingName, StringComparison.OrdinalIgnoreCase) &&
-                   file.Size >= 0 && file.Hash?.Length == 64);
+                   file.Size >= 0 && file.Hash?.Length == 64 && IsDigest(file.Hash));
+
+        private static bool IsDigest(string hash)
+        {
+            foreach (var c in hash)
+                if (!Uri.IsHexDigit(c)) return false;
+            return true;
+        }
 
         public class FileEntry
         {
