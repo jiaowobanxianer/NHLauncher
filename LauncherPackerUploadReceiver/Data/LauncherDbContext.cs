@@ -12,12 +12,22 @@ namespace LauncherPakcerUploadReceiver.Data
         public DbSet<UserSession> UserSessions { get; set; } = null!;
         public DbSet<ProjectGrant> ProjectGrants { get; set; } = null!;
         public DbSet<ChannelActivity> ChannelActivities { get; set; } = null!;
+        public DbSet<ManagementAudit> ManagementAudits { get; set; } = null!;
         public DbSet<Project> Projects { get; set; } = null!; // 新增项目表
 
         public LauncherDbContext(DbContextOptions<LauncherDbContext> options)
             : base(options) { }
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
+            modelBuilder.Entity<ManagementAudit>(entity =>
+            {
+                entity.Property(a => a.Actor).HasMaxLength(64);
+                entity.Property(a => a.Role).HasMaxLength(32);
+                entity.Property(a => a.Operation).HasMaxLength(32);
+                entity.Property(a => a.Target).HasMaxLength(1024);
+                entity.Property(a => a.Subject).HasMaxLength(255);
+                entity.Property(a => a.Detail).HasMaxLength(160);
+            });
             modelBuilder.Entity<ChannelActivity>(entity =>
             {
                 entity.HasKey(x => new { x.ProjectId, x.DayUtc, x.UserId });

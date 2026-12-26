@@ -12,10 +12,12 @@ namespace LauncherPakcerUploadReceiver.Controllers
     {
         private readonly UploadSettings _settings;
         private readonly LauncherDbContext _db;
+        private readonly ILogger<HotUpdateController>? _logger;
 
         public HotUpdateController(IOptions<UploadSettings> options, LauncherDbContext db,
-            Microsoft.Extensions.Caching.Memory.IMemoryCache? cache = null)
+            Microsoft.Extensions.Caching.Memory.IMemoryCache? cache = null, ILogger<HotUpdateController>? logger = null)
         {
+            _logger = logger;
             _cache = cache;
             _settings = options.Value;
             _db = db;
@@ -39,7 +41,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             [FromForm] string? listing = null,
             [FromForm] bool? required = null,
             [FromForm] int? rollout = null,
-            [FromForm] string? activity = null)
+            [FromForm] string? activity = null,
+            [FromForm] long? before = null)
         {
             if (string.IsNullOrWhiteSpace(cmd))
                 return BadRequest("缺少 cmd 参数");
@@ -60,25 +63,62 @@ namespace LauncherPakcerUploadReceiver.Controllers
 
             var admin = _settings.Authenticate(apiKey);
             if (admin == null) return Unauthorized("管理密钥无效");
-            if (!admin.Allows(cmd)) return StatusCode(403, "当前管理员无权进行此操作。");
-            return cmd switch
+            var status = 500;
+            try
             {
-                "register" => await HandleRegisterAsync(userName, password),
-                "setaccess" => await SetAccessAsync(targetPath, isFree),
-                "givepower" => await ChangeAccessAsync(userName, projectNames, grant: true, days),
-                "revokepower" => await ChangeAccessAsync(userName, projectNames, grant: false),
-                "issuecode" => await IssueCodeAsync(targetPath, days),
-                "overview" => await OverviewAsync(admin),
-                "metrics" => await MetricsAsync(targetPath ?? "", days ?? 7),
-                "setlisting" => await SetListingAsync(targetPath ?? "", listing),
-                "getmanifest" => await GetProjectManifestAsync(targetPath ?? "", true),
-                "upload" => await UploadAsync(targetPath ?? "", files, isFree ?? "", required == true, rollout ?? 100, admin),
-                "setminimum" => await SetPolicyAsync(targetPath ?? "", currentVersion, required, null),
-                "rollout" => await SetPolicyAsync(targetPath ?? "", currentVersion, null, rollout),
-                "releases" => await ReleaseHistoryAsync(targetPath ?? "", false, null, null),
-                "rollback" => await ReleaseHistoryAsync(targetPath ?? "", true, version, currentVersion),
-                _ => BadRequest($"未知命令: {cmd}")
-            };
+                if (!admin.Allows(cmd))
+                {
+                    status = 403;
+                    return StatusCode(status, "当前管理员无权进行此操作。");
+                }
+                IActionResult result = cmd switch
+                {
+                    "audit" => await AuditPageAsync(before),
+                    "register" => await HandleRegisterAsync(userName, password),
+                    "setaccess" => await SetAccessAsync(targetPath, isFree),
+                    "givepower" => await ChangeAccessAsync(userName, projectNames, grant: true, days),
+                    "revokepower" => await ChangeAccessAsync(userName, projectNames, grant: false),
+                    "issuecode" => await IssueCodeAsync(targetPath, days),
+                    "overview" => await OverviewAsync(admin),
+                    "metrics" => await MetricsAsync(targetPath ?? "", days ?? 7),
+                    "setlisting" => await SetListingAsync(targetPath ?? "", listing),
+                    "getmanifest" => await GetProjectManifestAsync(targetPath ?? "", true),
+                    "upload" => await UploadAsync(targetPath ?? "", files, isFree ?? "", required == true, rollout ?? 100, admin),
+                    "setminimum" => await SetPolicyAsync(targetPath ?? "", currentVersion, required, null),
+                    "rollout" => await SetPolicyAsync(targetPath ?? "", currentVersion, null, rollout),
+                    "releases" => await ReleaseHistoryAsync(targetPath ?? "", false, null, null),
+                    "rollback" => await ReleaseHistoryAsync(targetPath ?? "", true, version, currentVersion),
+                    _ => BadRequest($"未知命令: {cmd}")
+                };
+                status = result switch
+                {
+                    ObjectResult o => o.StatusCode ?? 200,
+                    StatusCodeResult r => r.StatusCode,
+                    _ => 200
+                };
+                return result;
+            }
+            finally
+            {
+                if (status == 403 || cmd is "register" or "setaccess" or "givepower" or "revokepower" or
+                    "issuecode" or "setlisting" or "upload" or "setminimum" or "rollout" or "rollback")
+                {
+                    var detail = cmd switch
+                    {
+                        "givepower" or "issuecode" => days.HasValue ? $"{days} 天" : "永久",
+                        "setaccess" => bool.TryParse(isFree, out var free) ? (free ? "免费" : "需授权") : "",
+                        "setminimum" => required == true ? $"最低版本 {currentVersion}" : "解除版本限制",
+                        "rollout" => $"{currentVersion} · {rollout}%",
+                        "rollback" => $"{currentVersion} → {version}",
+                        "upload" when files?.Any(f => f.FileName.Equals("manifest.json", StringComparison.OrdinalIgnoreCase)) == true
+                            => $"发布 {rollout ?? 100}%{(required == true ? " · 强制" : "")}",
+                        "upload" => $"暂存 {files?.Count ?? 0} 个文件",
+                        _ => ""
+                    };
+                    await WriteAuditAsync(admin, cmd, cmd is "givepower" or "revokepower" ? projectNames : targetPath,
+                        cmd is "givepower" or "revokepower" or "register" ? userName : null, detail, status);
+                }
+            }
         }
 
         #region 用户注册 / 登录 / 权限

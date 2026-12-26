@@ -65,4 +65,31 @@ public partial class PublicationTests
         Assert.IsType<OkObjectResult>(await Send("manifest.json", manifest, "123"));
         Assert.False(_db.Projects.Single().IsFreeAccess);
     }
+
+    [Fact]
+    public async Task AuditCapturesResultsAndDeniedOperationsWithoutSecrets()
+    {
+        var api = AsStaff(Staff());
+        Task<IActionResult> Act(string cmd, string key, string? user = null, long? before = null) =>
+            api.HandleCommand(cmd, Target, null, key, user, "private-password", Target, "false",
+                days: 3, code: "private-code", before: before);
+        _db.Projects.Add(new Launcher.Shared.Project { ProjectName = "Game", TargetPath = Target });
+        await _db.SaveChangesAsync();
+        Assert.IsType<OkObjectResult>(await Act("register", "support-key", "member"));
+        Assert.IsType<OkObjectResult>(await Act("givepower", "support-key", "member"));
+        Assert.IsType<NotFoundObjectResult>(await Act("revokepower", "support-key", "missing"));
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await Act("audit", "reader-key")).StatusCode);
+        var logs = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await Act("audit", Key)).Value);
+        var rows = logs.GetProperty("entries");
+        Assert.Equal(4, rows.GetArrayLength());
+        Assert.Equal(403, rows[0].GetProperty("Status").GetInt32());
+        Assert.Equal(404, rows[1].GetProperty("Status").GetInt32());
+        Assert.Equal("support", rows[2].GetProperty("Actor").GetString());
+        Assert.Equal("member", rows[2].GetProperty("Subject").GetString());
+        Assert.Equal("3 天", rows[2].GetProperty("Detail").GetString());
+        Assert.DoesNotContain("private-", logs.GetRawText());
+        Assert.DoesNotContain("-key", logs.GetRawText());
+        var page = await Act("audit", Key, before: rows[2].GetProperty("Id").GetInt64());
+        Assert.Equal(1, JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(page).Value).GetProperty("entries").GetArrayLength());
+    }
 }
