@@ -65,6 +65,10 @@ namespace LauncherHotupdate.Core
                path.Split('/').All(part => !string.IsNullOrWhiteSpace(part) && part.TrimEnd(' ', '.').Length > 0);
 
         private LauncherSetting() { }
+
+        // 配置字段均为值类型或字符串，保留自动推导应用文件名的状态。
+        public LauncherSetting Copy() => (LauncherSetting)MemberwiseClone();
+
         public static LauncherSetting CreateInstance()
         {
             var template = Path.Combine(AppContext.BaseDirectory, "launcherSetting.template.json");

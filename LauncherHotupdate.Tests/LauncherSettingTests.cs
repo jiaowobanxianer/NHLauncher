@@ -5,6 +5,26 @@ namespace LauncherHotupdate.Tests;
 
 public class LauncherSettingTests
 {
+    [Fact]
+    public void EditingACopyPreservesTheOriginalAndTheAppNameMode()
+    {
+        var original = LauncherSetting.CreateInstance();
+        original.ProjectId = "Original";
+        original.RemotePath = "Original/Win";
+        var draft = original.Copy();
+        draft.ProjectId = "Edited";
+        draft.RemotePath = "Edited/Win";
+
+        Assert.Equal("Original/Win", original.RemotePath);
+        Assert.Equal("Original.exe", original.AppName);
+        Assert.Equal("Edited.exe", draft.AppName);
+
+        original.AppName = "Custom.exe";
+        var custom = original.Copy();
+        custom.ProjectId = "Renamed";
+        Assert.Equal("Custom.exe", custom.AppName);
+    }
+
     [Theory]
     [InlineData("Game/Win")]
     [InlineData(@"Game\Win\")]
