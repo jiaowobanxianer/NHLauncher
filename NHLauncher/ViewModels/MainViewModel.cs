@@ -150,15 +150,12 @@ namespace NHLauncher.ViewModels
             {
                 var (error, projects) = await manager.GetProjectsAsync();
                 if (version != _sessionVersion) return;
-                if (error != null)
+                if (error != null || projects == null)
+                {
                     LogMessages.Add($"获取项目列表失败：{error}");
-                else
-                    MergeProjects(projects);
-
-                if (CurrentSettingIndex < 0)
-                    InitCurrentSetting();
-                else if (CurrentSettingIndex < Settings.Count)
-                    _ = UpdateButtonState(Settings[CurrentSettingIndex]);
+                    return;
+                }
+                if (!Downloading) MergeProjects(projects, account);
             }
             catch (Exception ex)
             {
@@ -169,7 +166,7 @@ namespace NHLauncher.ViewModels
         private void LoadLocalSettings()
         {
             var localSettings = SettingHelper.LoadOrCreateSetting();
-            foreach (var item in ConvertSetting(localSettings))
+            foreach (var item in ConvertSetting(localSettings.FindAll(x => x.CatalogId == null)))
             {
                 Settings.Add(item);
             }
@@ -360,26 +357,30 @@ namespace NHLauncher.ViewModels
             _loginWindow.Show();
         }
 
-        private void MergeProjects(List<Project>? projects)
+        public Task RefreshProjects()
+            => IsLoggedIn && !Downloading ? LoadAccountAsync(UserName ?? "") : Task.CompletedTask;
+
+        private void MergeProjects(List<Project> projects, string account)
         {
-            if (projects == null || projects.Count == 0) return;
+            var saved = Settings.Where(x => !x.Setting.CatalogId.HasValue).Select(x => x.Setting)
+                .Concat(SettingHelper.LoadOrCreateSetting().Where(x => x.CatalogId.HasValue));
+            var merged = ProjectCatalog.Merge(saved, projects, account, manager.Endpoint);
+            SettingHelper.SaveSetting(merged);
+            ReplaceCatalog(merged.FindAll(x => x.CatalogId.HasValue));
+            LogMessages.Add($"已同步 {projects.Count} 个可用项目。");
+        }
 
-            var ids = Settings.Select(item => item.ProjectId).ToHashSet(StringComparer.Ordinal);
-            var count = Settings.Count;
-            foreach (var project in projects)
-            {
-                if (!ids.Add(project.ProjectName)) continue;
-
-                var setting = LauncherSetting.CreateInstance();
-                setting.ProjectId = project.ProjectName;
-                setting.API = manager.Endpoint;
-                setting.RemotePath = project.TargetPath;
-                setting.UseCdn = false;
-                Settings.Add(new LauncherSettingWrapper(
-                    SelectSetting, DeleteSetting, ModifySetting, RepairSetting, OpenFolder, setting));
-            }
-
-            if (Settings.Count != count) SettingHelper.SaveSetting(Settings);
+        private void ReplaceCatalog(List<LauncherSetting> catalog)
+        {
+            var selected = Settings.ElementAtOrDefault(CurrentSettingIndex)?.ProjectId;
+            ++_checkVersion;
+            CurrentSettingIndex = -1;
+            for (int i = Settings.Count - 1; i >= 0; i--)
+                if (Settings[i].Setting.CatalogId.HasValue) Settings.RemoveAt(i);
+            foreach (var item in ConvertSetting(catalog)) Settings.Add(item);
+            var index = Settings.ToList().FindIndex(x => x.ProjectId == selected);
+            if (index >= 0) CurrentSettingIndex = index;
+            else InitCurrentSetting();
         }
 
         private void InitCurrentSetting()
@@ -389,13 +390,13 @@ namespace NHLauncher.ViewModels
 
         public async Task LogoutCommand()
         {
+            if (Downloading || !IsLoggedIn) return;
             ++_sessionVersion;
             ++_checkVersion;
             var result = await manager.LogoutAsync();
             UserName = "";
             IsLoggedIn = false;
-            if (CurrentSettingIndex >= 0 && CurrentSettingIndex < Settings.Count)
-                await UpdateButtonState(Settings[CurrentSettingIndex]);
+            ReplaceCatalog(new List<LauncherSetting>());
             if (result != "成功") OnError?.Invoke(result);
         }
 

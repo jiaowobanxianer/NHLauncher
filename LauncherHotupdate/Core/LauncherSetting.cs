@@ -11,6 +11,10 @@ namespace LauncherHotupdate.Core
         /// 应用项目ID
         /// </summary>
         public string ProjectId { get; set; } = "DemoProject";
+        // 没有来源标识的是用户手动添加的项目，旧配置也按本地项目保留。
+        public int? CatalogId { get; set; }
+        public string? CatalogAccount { get; set; }
+        public string? CatalogName { get; set; }
         /// <summary>
         /// 应用平台，默认为Win
         /// </summary>
@@ -21,7 +25,7 @@ namespace LauncherHotupdate.Core
         /// </summary>
         public string AppName
         {
-            get => _appName ?? $"{ProjectId}.exe";
+            get => _appName ?? $"{CatalogName ?? ProjectId}.exe";
             set => _appName = value;
         }
         /// <summary>
@@ -29,7 +33,7 @@ namespace LauncherHotupdate.Core
         /// </summary>
         public string AppIcon
         {
-            get => $"{ProjectId}.png";
+            get => $"{CatalogName ?? ProjectId}.png";
         }
         /// <summary>
         /// 是否使用CDN进行下载

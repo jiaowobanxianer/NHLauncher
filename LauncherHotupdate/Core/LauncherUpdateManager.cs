@@ -168,7 +168,9 @@ namespace LauncherHotupdate.Core
 
                 var json = await resp.Content.ReadAsStringAsync();
                 var wrapper = JsonConvert.DeserializeObject<ProjectWrapper>(json);
-                return (null, wrapper?.Projects ?? new List<Project>());
+                if (wrapper?.Projects == null)
+                    return ("服务端未返回项目列表，请稍后重试。", null);
+                return (null, wrapper.Projects);
             }
             catch (TaskCanceledException) { return ("请求超时（服务未启动或网络异常）", null); }
             catch (Exception ex) { return ($"异常：{ex.Message}", null); }

@@ -32,7 +32,8 @@
 				<!-- 登录后 -->
 				<StackPanel Orientation="Horizontal" IsVisible="{Binding IsLoggedIn}">
 					<TextBlock Text="{Binding UserName}" FontSize="14" VerticalAlignment="Center" Margin="0,0,5,0"/>
-					<Button Foreground="#2D77E5"  Background="Transparent" Command="{Binding LogoutCommand}">
+					<Button Foreground="#2D77E5" Background="Transparent" Content="刷新应用" Command="{Binding RefreshProjects}" IsEnabled="{Binding !Downloading}"/>
+					<Button Foreground="#2D77E5" Background="Transparent" Command="{Binding LogoutCommand}" IsEnabled="{Binding !Downloading}">
 						<TextBlock Text="注销" FontSize="14" />
 					</Button>
 				</StackPanel>
