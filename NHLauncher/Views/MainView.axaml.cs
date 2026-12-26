@@ -11,10 +11,12 @@ namespace NHLauncher.Views;
 
 public partial class MainView : UserControl
 {
-    public MainView()
+    public MainView() : this(new LauncherUpdateManager()) { }
+
+    public MainView(LauncherUpdateManager manager)
     {
         InitializeComponent();
-        var vm = new MainViewModel(this);
+        var vm = new MainViewModel(this, manager);
         vm.OnError += async (msg) =>
         {
             await MessageBoxManager

@@ -232,7 +232,7 @@ namespace LauncherHotupdate.Core
                         if (!LauncherSetting.IsRelativePath(relative))
                             throw new InvalidDataException($"清单中的文件路径无效：{file.Path}");
                         var target = Path.Combine(localPath, relative);
-                        if (ShouldSkipFile(target, file))
+                        if (ShouldSkipFile(target, file, buffer, ct))
                         {
                             Advance(file.Size);
                             callBack?.Invoke($"s{file.Path}");
@@ -308,18 +308,24 @@ namespace LauncherHotupdate.Core
 
         #region 工具方法
 
-        private static bool ShouldSkipFile(string localFile, Manifest.FileEntry file)
+        private static bool ShouldSkipFile(string localFile, Manifest.FileEntry file, byte[] buffer, CancellationToken token)
         {
             if (!File.Exists(localFile)) return false;
 
             try
             {
-                var info = new FileInfo(localFile);
-
-                return info.Length == file.Size &&
-                       string.Equals(ManifestGenerator.ComputeHash(localFile), file.Hash, StringComparison.OrdinalIgnoreCase);
+                using var stream = File.OpenRead(localFile);
+                if (stream.Length != file.Size) return false;
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                int count;
+                while ((count = stream.Read(buffer, 0, BufferSize)) > 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    hash.AppendData(buffer, 0, count);
+                }
+                return string.Equals(ManifestGenerator.FormatHash(hash.GetHashAndReset()), file.Hash, StringComparison.OrdinalIgnoreCase);
             }
-            catch
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 return false;
             }

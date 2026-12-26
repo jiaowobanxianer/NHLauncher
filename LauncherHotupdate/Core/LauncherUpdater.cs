@@ -64,7 +64,7 @@ namespace LauncherHotupdate.Core
         public async Task<Manifest> GetRemoteManifestAsync(CancellationToken token = default)
         {
             token.ThrowIfCancellationRequested();
-            if (_manager != null && !(await _manager.IsLoggedIn()).isLoggedIn)
+            if (_manager != null && !(await _manager.IsLoggedIn(token).ConfigureAwait(false)).isLoggedIn)
                 throw new InvalidOperationException("请先登录。");
 
             var remote = await _downloader.LoadRemoteManifestAsync(_settings.API, _settings.RemotePath, token: token)

@@ -262,6 +262,58 @@ public class DownloadTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task CancelledVerificationIsNotReportedAsLoggedOut()
+    {
+        using var manager = new LauncherUpdateManager(new Uri(Endpoint), _root.FullName);
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => manager.IsLoggedIn(cancel.Token));
+        Assert.False((await manager.IsLoggedIn()).isLoggedIn);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancellingAnUpdateKeepsOldFilesAndAllowsRetry(bool repair)
+    {
+        var settings = TestProject();
+        Directory.CreateDirectory(settings.LocalPath);
+        try
+        {
+            var target = Path.Combine(settings.LocalPath, "game.bin");
+            File.WriteAllText(target, "old");
+            var remote = new Manifest { Version = "20260302-010101", Files = [Entry("game.bin", "new"u8.ToArray())] };
+            var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var client = new HttpClient(new Handler(async (request, token) =>
+            {
+                if (request.Method == HttpMethod.Post)
+                    return ManifestResponse(System.Text.Json.JsonSerializer.Serialize(remote));
+                if (pending.TrySetResult()) await Task.Delay(Timeout.Infinite, token);
+                return Response("new"u8.ToArray());
+            }));
+            using var updater = new LauncherUpdater(settings, new LauncherDownloader(client));
+            using var cancel = new CancellationTokenSource();
+            var messages = new ConcurrentQueue<string>();
+            var update = repair
+                ? updater.UpdateAllAsync(callBack: messages.Enqueue, token: cancel.Token)
+                : updater.UpdateAsync(callBack: messages.Enqueue, token: cancel.Token);
+            await pending.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => update.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.DoesNotContain("c", messages);
+            Assert.False(File.Exists(settings.ManifestFile));
+            Assert.Equal("old", File.ReadAllText(target));
+            await updater.UpdateAsync();
+            Assert.Equal("new", File.ReadAllText(target));
+            Assert.True(File.Exists(settings.ManifestFile));
+        }
+        finally
+        {
+            Directory.Delete(settings.LocalPath, true);
+        }
+    }
+
     private static LauncherSetting TestProject()
     {
         var settings = LauncherSetting.CreateInstance();

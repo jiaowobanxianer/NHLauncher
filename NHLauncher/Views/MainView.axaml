@@ -148,7 +148,7 @@
 
 						<!-- 下载进度 -->
 						<StackPanel Orientation="Vertical" IsVisible="{Binding Downloading}">
-							<TextBlock Text="{Binding DownloadText}" FontSize="14" HorizontalAlignment="Left" Margin="0,0,0,5"/>
+							<TextBlock Text="{Binding DownloadText}" TextTrimming="CharacterEllipsis" FontSize="14" Margin="0,0,0,5"/>
 							<ProgressBar Grid.Column="0" Minimum="0" Maximum="100" Value="{Binding DownloadProgress}" Height="30" VerticalAlignment="Center"  ShowProgressText="True"/>
 						</StackPanel>
 
@@ -156,17 +156,17 @@
 						<StackPanel Grid.Column="1" Orientation="Vertical" Margin="50,0,0,15" HorizontalAlignment="Center">
 							<Button Width="120" Height="60"
 									Command="{Binding LauncherButtonCommand}"
+									IsVisible="{Binding !Downloading}"
+									IsEnabled="{Binding LauncherButtonEnabled}"
 									Background="Beige"
 									CornerRadius="5">
-								<Button.IsEnabled>
-									<MultiBinding Converter="{StaticResource AndConverter}">
-										<Binding Path="!Downloading" />
-										<Binding Path="LauncherButtonEnabled" />
-									</MultiBinding>
-								</Button.IsEnabled>
 								<TextBlock Text="{Binding CurrentButtonState, Converter={StaticResource LauncherButtonStateToTextConverter}}"
 										   HorizontalAlignment="Center" VerticalAlignment="Center"/>
 							</Button>
+							<Button Width="120" Height="60" Content="取消下载"
+									Command="{Binding CancelDownload}" IsVisible="{Binding Downloading}"
+									IsEnabled="{Binding !CancelPending}" HorizontalContentAlignment="Center"
+									Background="Beige" CornerRadius="5"/>
 
 							<Button Foreground="#2D77E5" HorizontalAlignment="Center" Background="Transparent" Command="{Binding CheckUpdate}" CornerRadius="5" Margin="0,10,0,0">
 								检查更新

@@ -130,25 +130,25 @@ namespace LauncherHotupdate.Core
 
         public void Logout() => LogoutAsync().GetAwaiter().GetResult();
 
-        public async Task<(bool isLoggedIn, string? userName)> IsLoggedIn()
-        {
-            try { return await VerifyAsync(); }
-            catch { return (false, null); }
-        }
+        public Task<(bool isLoggedIn, string? userName)> IsLoggedIn(CancellationToken token = default)
+            => VerifyAsync(token);
 
-        public async Task<(bool, string?)> VerifyAsync()
+        public async Task<(bool, string?)> VerifyAsync(CancellationToken token = default)
         {
-            var authData = LoadAuthData();
-            if (string.IsNullOrEmpty(authData?.Token)) return (false, null);
-
-            UpdateAuthCookie(authData.Token);
+            token.ThrowIfCancellationRequested();
             try
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var authData = LoadAuthData();
+                if (string.IsNullOrEmpty(authData?.Token)) return (false, null);
+                UpdateAuthCookie(authData.Token);
+
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                cts.CancelAfter(TimeSpan.FromSeconds(5));
                 using var form = BuildForm("verify");
-                using var resp = await _httpClient.PostAsync(_endpoint, form, cts.Token);
+                using var resp = await _httpClient.PostAsync(_endpoint, form, cts.Token).ConfigureAwait(false);
                 return (resp.IsSuccessStatusCode, authData.UserName);
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
             catch { return (false, null); }
         }
 

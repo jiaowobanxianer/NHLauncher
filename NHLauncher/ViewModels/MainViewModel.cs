@@ -12,6 +12,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using static System.IO.Path;
@@ -33,6 +34,7 @@ namespace NHLauncher.ViewModels
         [ObservableProperty] private string downloadText = "开始下载";
         [ObservableProperty] private int currentSettingIndex = -1;
         [ObservableProperty] private bool downloading;
+        [ObservableProperty] private bool cancelPending;
         [ObservableProperty] private string? title = "NHLauncher";
         [ObservableProperty] private string? userName;
         [ObservableProperty] private bool isLoggedIn;
@@ -40,6 +42,7 @@ namespace NHLauncher.ViewModels
         private int _checkVersion;
         private int _sessionVersion;
         private ProgressReport? _activeProgress;
+        private CancellationTokenSource? _downloadCancellation;
         public ObservableCollection<string> LogMessages { get; } = new();
         public ObservableCollection<LauncherSettingWrapper> Settings { get; } = new ObservableCollection<LauncherSettingWrapper>();
 
@@ -235,9 +238,18 @@ namespace NHLauncher.ViewModels
             }
         }
 
+        public void CancelDownload()
+        {
+            if (_downloadCancellation == null || CancelPending) return;
+            CancelPending = true;
+            DownloadText = "正在取消...";
+            _downloadCancellation.Cancel();
+        }
+
         private async Task DownloadAsync(LauncherSettingWrapper setting, bool full, bool repair = false)
         {
             ++_checkVersion;
+            using var cancellation = _downloadCancellation = new CancellationTokenSource();
             Downloading = true;
             DownloadProgress = 0;
             DownloadText = "正在获取清单...";
@@ -246,9 +258,9 @@ namespace NHLauncher.ViewModels
             {
                 using var updater = new LauncherUpdater(setting.Setting, manager);
                 if (full)
-                    await updater.UpdateAllAsync(report, report.ReportFile);
+                    await updater.UpdateAllAsync(report, report.ReportFile, cancellation.Token);
                 else
-                    await updater.UpdateAsync(report, report.ReportFile);
+                    await updater.UpdateAsync(report, report.ReportFile, cancellation.Token);
 
                 DownloadProgress = 100;
                 DownloadText = "下载完成！";
@@ -260,6 +272,12 @@ namespace NHLauncher.ViewModels
                     CurrentButtonState = File.Exists(ExecutablePath(setting)) ? LauncherButtonState.Launch : LauncherButtonState.Download;
                 }
             }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                DownloadProgress = 0;
+                DownloadText = repair ? "修复已取消。" : "下载已取消。";
+                LogMessages.Add(DownloadText + "重试时会复用已校验的文件。");
+            }
             catch (Exception ex)
             {
                 OnError?.Invoke(ex.Message);
@@ -267,6 +285,8 @@ namespace NHLauncher.ViewModels
             finally
             {
                 _activeProgress = null;
+                _downloadCancellation = null;
+                CancelPending = false;
                 Downloading = false;
             }
         }
@@ -426,7 +446,7 @@ namespace NHLauncher.ViewModels
                 Dispatcher.UIThread.Post(() =>
                 {
                     System.Threading.Interlocked.Exchange(ref _queued, 0);
-                    if (owner._activeProgress != this) return;
+                    if (owner._activeProgress != this || owner.CancelPending) return;
                     owner.DownloadProgress = _value;
                     var message = _message;
                     if (string.IsNullOrEmpty(message)) return;
