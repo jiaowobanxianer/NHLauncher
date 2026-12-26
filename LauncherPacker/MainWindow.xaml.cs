@@ -325,7 +325,7 @@ namespace LauncherPacker
             {
                 GetConfig(out var hotUpdateApi, out var apiKey);
 
-                var downloader = new LauncherDownloader();
+                using var downloader = new LauncherDownloader();
                 var localManifest = downloader.LoadLocalManifest(manifestPath);
                 var remoteManifest = await downloader.LoadRemoteManifestAsync(hotUpdateApi, CurrentProject.ProjectRemoteUrl!, apiKey);
 
@@ -339,12 +339,13 @@ namespace LauncherPacker
                 UploadButton.IsEnabled = false;
 
                 // 1. 筛选待上传文件
-                var filesToUpload = Directory.GetFiles(CurrentProject.ProjectPath!, "*.*", SearchOption.AllDirectories)
+                var changedPaths = differ.Select(file => file.Path.Replace('\\', '/')).ToHashSet(StringComparer.Ordinal);
+                var filesToUpload = Directory.EnumerateFiles(CurrentProject.ProjectPath!, "*.*", SearchOption.AllDirectories)
                     .Where(f =>
                     {
-                        string relPath = Path.GetRelativePath(CurrentProject.ProjectPath!, f).Replace("\\", "___").Replace("/", "___");
-                        return Path.GetFileName(f).Equals("manifest.json", StringComparison.OrdinalIgnoreCase) ||
-                               differ.Any(d => d.Path.Replace("\\", "___").Replace("/", "___") == relPath);
+                        string relPath = Path.GetRelativePath(CurrentProject.ProjectPath!, f).Replace('\\', '/');
+                        return relPath.Equals("manifest.json", StringComparison.OrdinalIgnoreCase) ||
+                               changedPaths.Contains(relPath);
                     }).ToList();
 
                 // 2. 初始化全局统计变量

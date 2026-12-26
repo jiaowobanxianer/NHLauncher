@@ -118,9 +118,7 @@ namespace LauncherHotupdate.Core
             if (remoteTime <= localTime)
                 return new List<Manifest.FileEntry>();
 
-            return remote.Files
-                .Where(r => !local.Files.Any(l => l.Path == r.Path && l.Hash == r.Hash))
-                .ToList();
+            return remote.GetDifferenceFile(local);
         }
 
         private static DateTime ParseVersion(string version, string tag)

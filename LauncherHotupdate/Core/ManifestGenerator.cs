@@ -1,10 +1,7 @@
 ﻿using Newtonsoft.Json;
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Security.Cryptography;
-using System.Text;
 
 namespace LauncherHotupdate.Core
 {
@@ -20,8 +17,11 @@ namespace LauncherHotupdate.Core
                 Version = DateTime.Now.ToString("yyyyMMdd-HHmmss")
             };
 
-            foreach (var file in Directory.GetFiles(folderPath, "*", SearchOption.AllDirectories))
+            var outputPath = Path.GetFullPath(outputFile);
+            var comparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            foreach (var file in Directory.EnumerateFiles(folderPath, "*", SearchOption.AllDirectories))
             {
+                if (string.Equals(Path.GetFullPath(file), outputPath, comparison)) continue;
                 var relativePath = Path.GetRelativePath(folderPath, file).Replace("\\", "/");
 
                 manifest.Files.Add(new Manifest.FileEntry
@@ -43,7 +43,7 @@ namespace LauncherHotupdate.Core
             using var sha256 = SHA256.Create();
             using var stream = File.OpenRead(filePath);
             var hash = sha256.ComputeHash(stream);
-            return string.Concat(hash.Select(b => b.ToString("X2")));
+            return BitConverter.ToString(hash).Replace("-", "");
         }
     }
 }

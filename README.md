@@ -53,6 +53,9 @@ dotnet restore .\NHLauncher.Desktop\NHLauncher.Desktop.csproj
 dotnet build .\NHLauncher.Desktop\NHLauncher.Desktop.csproj -c Release
 dotnet run --project .\NHLauncher.Desktop\NHLauncher.Desktop.csproj
 
+# 热更新回归测试
+dotnet test .\LauncherHotupdate.Tests\LauncherHotupdate.Tests.csproj -c Release
+
 # 发布工具（Windows / WPF）
 dotnet run --project .\LauncherPacker\LauncherPacker.csproj
 
@@ -248,7 +251,7 @@ launcher/
 - 普通更新只有在远程清单版本时间晚于本地时才比较文件。内容改变但版本未变，不会按普通更新下载。
 - 修复模式不依赖本地清单筛选，而是检查远程清单列出的全部文件，仍可跳过本地已匹配的文件。
 - 当前更新流程不会清理远程清单中已删除的本地旧文件。
-- 清单生成器递归扫描目录且没有排除规则；若目录已存在旧 `manifest.json`，它也可能被加入清单。建议从干净的发布目录生成，不要将用户配置、令牌、密钥或无关文件放入待发布目录。
+- 清单生成器递归扫描目录，跳过清单输出文件本身，保留子目录中的同名文件。请勿将用户配置、令牌、密钥或无关文件放入待发布目录。
 
 ## 启动器自更新
 

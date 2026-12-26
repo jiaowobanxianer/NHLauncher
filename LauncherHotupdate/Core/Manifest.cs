@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Text;
 
 namespace LauncherHotupdate.Core
 {
@@ -22,14 +21,14 @@ namespace LauncherHotupdate.Core
                 return new List<FileEntry>(Files);
             }
             var diff = new List<FileEntry>();
-            var otherFilesDict = new Dictionary<string, FileEntry>();
+            var existing = new HashSet<(string Path, string Hash)>(other.Files.Count);
             foreach (var file in other.Files)
             {
-                otherFilesDict[file.Path] = file;
+                existing.Add((file.Path, file.Hash));
             }
             foreach (var file in Files)
             {
-                if (!otherFilesDict.TryGetValue(file.Path, out var otherFile) || otherFile.Hash != file.Hash)
+                if (!existing.Contains((file.Path, file.Hash)))
                 {
                     diff.Add(file);
                 }
