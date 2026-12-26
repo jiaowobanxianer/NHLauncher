@@ -26,6 +26,7 @@ namespace LauncherPacker
         };
 
         private const int batchSize = 1;
+        private int _uploadGeneration;
 
         public MainWindow()
         {
@@ -355,7 +356,14 @@ namespace LauncherPacker
                 .Where(file => !file.Path.Equals("manifest.json", StringComparison.OrdinalIgnoreCase))
                 .ToDictionary(file => file.Path.Replace('\\', '/'), file => file.Size, StringComparer.Ordinal);
             var files = new List<string>(pending.Count + 1);
-            if (pending.Count == 0) return (files, 0);
+            if (local.Files.Count == 0) throw new InvalidDataException("不能发布空目录。");
+            if (pending.Count == 0)
+            {
+                if (remote == null || remote.Files.Count == local.Files.Count) return (files, 0);
+                // 只有文件被移除，也需要发布新清单。
+                files.Add(manifestPath);
+                return (files, new FileInfo(manifestPath).Length);
+            }
 
             long totalBytes = 0;
             foreach (var file in Directory.EnumerateFiles(projectPath, "*", SearchOption.AllDirectories))
@@ -386,6 +394,7 @@ namespace LauncherPacker
 
             // 获取远程清单也是上传流程的一部分，整个流程使用点击时的项目配置。
             var isFree = IsFreeCheckBox.IsChecked == true;
+            var generation = ++_uploadGeneration;
             UploadButton.IsEnabled = GenerateManifest.IsEnabled = false;
             string currentFile = "";
             try
@@ -446,7 +455,7 @@ namespace LauncherPacker
                         string relativePath = Path.GetRelativePath(projectPath, file).Replace("\\", "___");
                         currentFile = file;
 
-                        var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                        var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
 
                         // 使用自定义 ProgressStreamContent 实现流式监听
                         var fileStreamContent = new ProgressStreamContent(fs, (args) =>
@@ -472,7 +481,10 @@ namespace LauncherPacker
                                                $"文件：{displayFileCount}/{totalFiles} | " +
                                                $"大小：{FormatBytes(currentTotalTransferred)} / {FormatBytes(totalBytes)}";
 
-                            UpdateProgressUI(statusText, percent);
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (generation == _uploadGeneration) UpdateProgressUI(statusText, percent);
+                            }));
                         });
 
                         fileStreamContent.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("form-data")
@@ -497,11 +509,13 @@ namespace LauncherPacker
                     completedFilesCount += batchFiles.Count;
                 }
 
+                ++_uploadGeneration;
                 UpdateProgressUI($"上传完成：{totalFiles} 个文件", 100);
                 MessageBox.Show($"上传完成，总文件 {totalFiles} 个，差异文件 {totalFiles - 1} 个。", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
+                ++_uploadGeneration;
                 UpdateProgressUI("上传失败", 0);
                 ShowError(string.IsNullOrEmpty(currentFile) ? "检查上传文件时发生错误" : $"上传失败（{currentFile}）", ex);
             }
@@ -512,12 +526,6 @@ namespace LauncherPacker
         }
         private void UpdateProgressUI(string text, float percent)
         {
-            // 如果不在 UI 线程，则调度到 UI 线程执行
-            if (!ProgressTextBlock.Dispatcher.CheckAccess())
-            {
-                ProgressTextBlock.Dispatcher.BeginInvoke(new Action(() => UpdateProgressUI(text, percent)));
-                return;
-            }
             ProgressTextBlock.Text = text;
             progressBar.Value = percent;
         }
