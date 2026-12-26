@@ -1,38 +1,79 @@
-using Avalonia;
+ï»¿using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
 using NHLauncher.ViewModels;
 using System;
+using System.Diagnostics;
 
 namespace NHLauncher.Views;
 
 public partial class FadeBG : UserControl
 {
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(30) };
+    private readonly FadeBGViewModel _model = new();
+    private Window? _window;
 
-    private readonly DispatcherTimer _timer;
     public FadeBG()
     {
         InitializeComponent();
-        var vm = new FadeBGViewModel();
-        DataContext = vm;
-        _timer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromMilliseconds(30) // Ã¿30ºÁÃëÃëÇÐ»»Ò»´Î
-        };
+        DataContext = _model;
         _timer.Tick += OnTimerTick;
-        _timer.Start();
     }
-    private void Border_PointerPressed(object? sender, Avalonia.Input.PointerPressedEventArgs e)
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        base.OnAttachedToVisualTree(e);
+        _window = TopLevel.GetTopLevel(this) as Window;
+        if (_window != null) _window.PropertyChanged += OnVisibilityChanged;
+        PropertyChanged += OnVisibilityChanged;
+        UpdatePlayback();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        PropertyChanged -= OnVisibilityChanged;
+        if (_window != null) _window.PropertyChanged -= OnVisibilityChanged;
+        _window = null;
+        StopPlayback();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnVisibilityChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == IsVisibleProperty || e.Property == Window.WindowStateProperty)
+            UpdatePlayback();
+    }
+
+    private void UpdatePlayback()
+    {
+        if (!IsVisible || _window is { IsVisible: false } || _window?.WindowState == WindowState.Minimized)
         {
-            (this.Parent as Window)?.BeginMoveDrag(e);
+            StopPlayback();
+        }
+        else if (!_timer.IsEnabled)
+        {
+            _timer.Start();
+            OnTimerTick(this, EventArgs.Empty);
         }
     }
-    private void OnTimerTick(object? sender, EventArgs e)
+
+    private void StopPlayback()
     {
-        var d = DataContext as FadeBGViewModel;
-        d?.NextIMG();
+        _timer.Stop();
+        _model.ReleaseFrames();
+    }
+
+    private async void OnTimerTick(object? sender, EventArgs e)
+    {
+        if (!_timer.IsEnabled || !IsEffectivelyVisible) return;
+        try
+        {
+            await _model.AdvanceAsync();
+        }
+        catch (Exception ex)
+        {
+            StopPlayback();
+            Trace.TraceError($"èƒŒæ™¯åŠ¨ç”»åŠ è½½å¤±è´¥ï¼š{ex}");
+        }
     }
 }

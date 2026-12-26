@@ -2,100 +2,61 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using NHLauncher.Other;
 using System;
-using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace NHLauncher.ViewModels
 {
     public partial class FadeBGViewModel : ViewModelBase
     {
-        private int currentIdx = 0;
-        private static List<Uri> imageUris = new();
-        private static Dictionary<int, Bitmap> cache = new(); // 缓存当前/附近的图片
-        private const int CacheSize = 3; // 前一张、当前、后一张
+        private static readonly Uri[] Frames = Enumerable.Range(0, 240)
+            .Select(i => new Uri($"avares://NHLauncher/Assets/LoginBG/合成 1_{i:D5}.png"))
+            .ToArray();
+
+        private int _nextIndex;
+        private int _generation;
+        private bool _loading;
+        private Bitmap? _previous;
 
         [ObservableProperty]
-        public Bitmap? imageFromBinding;
+        private Bitmap? imageFromBinding;
 
-        public FadeBGViewModel()
+        internal async Task AdvanceAsync()
         {
-            if (imageUris.Count == 0)
+            if (_loading) return;
+            _loading = true;
+            var generation = _generation;
+            try
             {
-                imageUris = GenerateImageUris(
-                    "avares://NHLauncher/Assets/LoginBG/",
-                    "合成 1_",
-                    0, 239,
-                    ".png");
-            }
-
-            LoadImage(currentIdx); // 初始加载第一张
-        }
-
-        private List<Uri> GenerateImageUris(string basePath, string prefix, int startIndex, int endIndex, string extension)
-        {
-            var uris = new List<Uri>();
-            for (int i = startIndex; i < endIndex; i++)
-            {
-                var fileName = $"{prefix}{i:D5}{extension}";
-                uris.Add(new Uri($"{basePath}{fileName}"));
-            }
-            return uris;
-        }
-
-        private void LoadImage(int index)
-        {
-            if (!cache.ContainsKey(index))
-            {
-                var bitmap = ImageHelper.LoadFromResource(imageUris[index]);
-                if (bitmap != null)
+                var uri = Frames[_nextIndex];
+                var bitmap = await Task.Run(() => ImageHelper.LoadFromResource(uri));
+                if (generation != _generation)
                 {
-                    cache[index] = bitmap;
+                    // 解码期间窗口已隐藏或关闭。
+                    bitmap.Dispose();
+                    return;
                 }
+
+                // 为上一帧保留一个绘制周期，不为每张图创建延时释放任务。
+                _previous?.Dispose();
+                _previous = ImageFromBinding;
+                ImageFromBinding = bitmap;
+                _nextIndex = (_nextIndex + 1) % Frames.Length;
             }
-
-            ImageFromBinding = cache[index];
-
-            CleanupCache(index);
-        }
-
-        private void CleanupCache(int centerIndex)
-        {
-            var keysToKeep = new HashSet<int> { centerIndex };
-            if (centerIndex > 0) keysToKeep.Add(centerIndex - 1);
-            if (centerIndex < imageUris.Count - 1) keysToKeep.Add(centerIndex + 1);
-
-            var keysToRemove = new List<int>();
-            foreach (var key in cache.Keys)
+            finally
             {
-                if (!keysToKeep.Contains(key))
-                    keysToRemove.Add(key);
-            }
-
-            foreach (var key in keysToRemove)
-            {
-                var bmp = cache[key];
-                cache.Remove(key);
-
-                // 延迟释放，避免 UI 渲染过程中访问空引用
-                Avalonia.Threading.Dispatcher.UIThread.Post(async() =>
-                {
-                    await Task.Delay(1000);
-                    bmp?.Dispose();
-                },
-                    Avalonia.Threading.DispatcherPriority.Background);
+                _loading = false;
             }
         }
 
-        public void NextIMG()
+        internal void ReleaseFrames()
         {
-            currentIdx = (currentIdx + 1) % imageUris.Count;
-            LoadImage(currentIdx);
-        }
-
-        public void PrevIMG()
-        {
-            currentIdx = (currentIdx - 1 + imageUris.Count) % imageUris.Count;
-            LoadImage(currentIdx);
+            _generation++;
+            var current = ImageFromBinding;
+            ImageFromBinding = null;
+            current?.Dispose();
+            _previous?.Dispose();
+            _previous = null;
         }
     }
 }

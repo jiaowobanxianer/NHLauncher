@@ -33,7 +33,8 @@ namespace NHLauncher.Other
         }
         public static Bitmap LoadFromResource(Uri resourceUri)
         {
-            return new Bitmap(AssetLoader.Open(resourceUri));
+            using var stream = AssetLoader.Open(resourceUri);
+            return new Bitmap(stream);
         }
         public static Bitmap LoadFromResource(string resourcePath)
         {
