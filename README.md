@@ -334,7 +334,7 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 | 修改文件后检测不到更新 | 是否重新生成并上传清单，远程版本时间是否晚于本地；可用修复功能检查文件 |
 | 上传失败或返回 413 | 管理密钥、远程路径、服务端写权限，以及应用服务器和反向代理的请求体限制 |
 | 数据库迁移连接到错误实例 | 设计时工厂与 `OnConfiguring` 的后备连接不一定读取 `appsettings.json` |
-| 显示离线但 API 可访问 | 网络检测当前使用对 `223.5.5.5` 的 ICMP Ping；网络禁用 ICMP 时可能误判 |
+| 局域网或离线使用 | 登录和更新直接访问已配置的服务，无需外网 Ping。服务不可用时仍可启动已安装的应用 |
 | 自更新失败 | `updater.json`、账户权限、更新器文件、目录写权限及 `update_error.log` |
 | 整个解决方案构建要求移动端工作负载 | 改为按具体桌面/服务端项目构建 |
 

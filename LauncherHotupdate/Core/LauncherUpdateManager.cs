@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 
 namespace LauncherHotupdate.Core
 {
-    public class LauncherUpdateManager
+    public class LauncherUpdateManager : IDisposable
     {
         private readonly HttpClient _httpClient;
         private readonly CookieContainer _cookieContainer;
@@ -47,18 +47,24 @@ namespace LauncherHotupdate.Core
         public HttpClient HttpClient => _httpClient;
         public string Endpoint => _endpoint.ToString();
 
-        public LauncherUpdateManager()
+        private static Uri ReadEndpoint()
         {
             if (!File.Exists(endpointSaveFile))
                 File.WriteAllText(endpointSaveFile, "http://localhost:5000/Hotupdate");
 
-            _endpoint = new Uri(File.ReadAllText(endpointSaveFile));
+            return new Uri(File.ReadAllText(endpointSaveFile).Trim());
+        }
 
+        public LauncherUpdateManager() : this(ReadEndpoint(),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NHLauncher")) { }
+
+        public LauncherUpdateManager(Uri endpoint, string appData)
+        {
+            _endpoint = endpoint;
             _cookieContainer = new CookieContainer();
             var handler = new HttpClientHandler { CookieContainer = _cookieContainer, UseCookies = true };
             _httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(5) };
 
-            var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NHLauncher");
             Directory.CreateDirectory(appData);
             _authFilePath = Path.Combine(appData, "auth.json");
 
@@ -78,8 +84,8 @@ namespace LauncherHotupdate.Core
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                var form = BuildForm("login", ("userName", userName), ("password", PasswordHelper.HashPasswordClient(password)));
-                var resp = await _httpClient.PostAsync(_endpoint, form, cts.Token);
+                using var form = BuildForm("login", ("userName", userName), ("password", PasswordHelper.HashPasswordClient(password)));
+                using var resp = await _httpClient.PostAsync(_endpoint, form, cts.Token);
                 var content = await resp.Content.ReadAsStringAsync();
 
                 if (!resp.IsSuccessStatusCode)
@@ -109,8 +115,8 @@ namespace LauncherHotupdate.Core
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                var form = BuildForm("logout");
-                var resp = await _httpClient.PostAsync(_endpoint, form, cts.Token);
+                using var form = BuildForm("logout");
+                using var resp = await _httpClient.PostAsync(_endpoint, form, cts.Token);
                 var content = await resp.Content.ReadAsStringAsync();
                 if (!resp.IsSuccessStatusCode)
                     return $"Logout失败，状态码 {resp.StatusCode}, 内容: {content}";
@@ -126,8 +132,6 @@ namespace LauncherHotupdate.Core
 
         public async Task<(bool isLoggedIn, string? userName)> IsLoggedIn()
         {
-            var authData = LoadAuthData();
-            if (string.IsNullOrEmpty(authData?.Token)) return (false, null);
             try { return await VerifyAsync(); }
             catch { return (false, null); }
         }
@@ -141,8 +145,8 @@ namespace LauncherHotupdate.Core
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                var form = BuildForm("verify");
-                var resp = await _httpClient.PostAsync(_endpoint, form, cts.Token);
+                using var form = BuildForm("verify");
+                using var resp = await _httpClient.PostAsync(_endpoint, form, cts.Token);
                 return (resp.IsSuccessStatusCode, authData.UserName);
             }
             catch { return (false, null); }
@@ -157,8 +161,8 @@ namespace LauncherHotupdate.Core
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                var form = BuildForm("getprojects");
-                var resp = await _httpClient.PostAsync(_endpoint, form, cts.Token);
+                using var form = BuildForm("getprojects");
+                using var resp = await _httpClient.PostAsync(_endpoint, form, cts.Token);
 
                 if (!resp.IsSuccessStatusCode) return ($"获取项目失败：{resp.StatusCode}", null);
 
@@ -170,7 +174,9 @@ namespace LauncherHotupdate.Core
             catch (Exception ex) { return ($"异常：{ex.Message}", null); }
         }
 
-        private class ProjectWrapper { public string? message; public List<Project>? Projects; }
+        private class ProjectWrapper { public List<Project>? Projects { get; set; } }
+
+        public void Dispose() => _httpClient.Dispose();
 
         #endregion
 

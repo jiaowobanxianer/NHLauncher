@@ -26,10 +26,6 @@ public partial class MainView : UserControl
             //Òþ²Øµ½ÏµÍ³ÍÐÅÌ
             this.GetWindow()?.Hide();
         };
-        vm.OnUpdate += () =>
-        {
-
-        };
         vm.LogMessages.CollectionChanged += (e, s) => LogListBox.ScrollIntoView(LogListBox.ItemCount);
         DataContext = vm;
     }

@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 
 namespace NHLauncher.ViewModels
 {
-    internal partial class SettingViewModel : ViewModelBase, IProgress<double>
+    internal partial class SettingViewModel : ViewModelBase
     {
         private Window? owner;
         private LauncherSetting? setting;
@@ -29,12 +29,6 @@ namespace NHLauncher.ViewModels
         }
         public async Task CheckUpdateCommand()
         {
-            if (!await LauncherUpdateManager.HasInternetAsync())
-            {
-                var msgBox = MessageBoxManager.GetMessageBoxStandard("错误", "当前为离线模式，请检查您的网络情况。", ButtonEnum.Ok, Icon.Error);
-                await msgBox.ShowAsPopupAsync(owner!);
-                return;
-            }
             if (Updating) return;
             if (!File.Exists(SettingFile))
             {
@@ -48,11 +42,12 @@ namespace NHLauncher.ViewModels
                 var json = File.ReadAllText(SettingFile);
                 setting = JsonConvert.DeserializeObject<LauncherSetting>(json) ?? LauncherSetting.CreateInstance();
 
-                var updater = new LauncherUpdater(setting, new LauncherUpdateManager());
+                using var manager = new LauncherUpdateManager();
+                using var updater = new LauncherUpdater(setting, manager);
                 var localManifestPath = Path.Combine(AppContext.BaseDirectory, "manifest.json");
                 var local = File.Exists(localManifestPath) ? JsonConvert.DeserializeObject<Manifest>(File.ReadAllText(localManifestPath)) : null;
                 var remote = await updater.GetRemoteManifestAsync();
-                var canUpdate = updater.HasUpdate(local!, remote!);
+                var canUpdate = updater.HasUpdate(local, remote);
 
                 if (!canUpdate)
                 {
@@ -73,7 +68,7 @@ namespace NHLauncher.ViewModels
                 Updating = true;
                 DownloadProgress = 0;
 
-                await updater.UpdateAsync(this, null); // this 实现 IProgress<double>
+                await updater.UpdateAsync(new Progress<double>(value => DownloadProgress = (int)value));
 
                 Updating = false;
                 File.Copy(Path.Combine(AppContext.BaseDirectory, setting.ManifestFile), localManifestPath, true);
@@ -131,13 +126,5 @@ namespace NHLauncher.ViewModels
             owner?.Close();
         }
 
-        /// <summary>
-        /// IProgress<double> 实现，更新下载进度
-        /// </summary>
-        /// <param name="value">百分比 0~100</param>
-        public void Report(double value)
-        {
-            DownloadProgress = (int)value;
-        }
     }
 }

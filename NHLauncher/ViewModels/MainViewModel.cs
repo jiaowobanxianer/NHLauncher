@@ -36,21 +36,25 @@ namespace NHLauncher.ViewModels
         [ObservableProperty] private string? title = "NHLauncher";
         [ObservableProperty] private string? userName;
         [ObservableProperty] private bool isLoggedIn;
-        [ObservableProperty] private bool launcherButtonEnabled = true;
+        [ObservableProperty] private bool launcherButtonEnabled;
+        private int _checkVersion;
+        private int _sessionVersion;
+        private ProgressReport? _activeProgress;
         public ObservableCollection<string> LogMessages { get; } = new();
         public ObservableCollection<LauncherSettingWrapper> Settings { get; } = new ObservableCollection<LauncherSettingWrapper>();
 
         public event Action<string>? OnError;
-        public event Action? OnUpdate;
         public event Action? OnStart;
 
-        private UserControl? owner;
+        private readonly UserControl? owner;
         private SettingWindow? currrentSettingWindow = null;
-        private LauncherUpdateManager manager;
-        public MainViewModel(UserControl? owner)
+        private readonly LauncherUpdateManager manager;
+        public MainViewModel(UserControl? owner) : this(owner, new LauncherUpdateManager()) { }
+
+        public MainViewModel(UserControl? owner, LauncherUpdateManager manager)
         {
             this.owner = owner;
-            manager = new LauncherUpdateManager();
+            this.manager = manager;
             Dispatcher.UIThread.InvokeAsync(InitLogin);
             OnError += msg => LogMessages.Add(msg);
         }
@@ -127,32 +131,37 @@ namespace NHLauncher.ViewModels
         private async Task InitLogin()
         {
             LoadLocalSettings();
-            if (!await LauncherUpdateManager.HasInternetAsync())
+            var version = _sessionVersion;
+            var (loggedIn, account) = await manager.IsLoggedIn();
+            if (version != _sessionVersion || !loggedIn) return;
+            await LoadAccountAsync(account ?? "");
+        }
+
+        private async Task LoadAccountAsync(string account)
+        {
+            var version = ++_sessionVersion;
+            UserName = account;
+            IsLoggedIn = true;
+            try
             {
-                LogMessages.Add("当前无网络连接，使用离线模式。");
-                return;
-            }
-            var loginData = await manager.IsLoggedIn();
-            if (loginData.Item1)
-            {
-                UserName = loginData.Item2 ?? "";
-                IsLoggedIn = true;
-            }
-            if (IsLoggedIn)
-            {
-                var projectsData = await manager.GetProjectsAsync();
-                if (projectsData.error != null)
-                {
-                    LogMessages.Add($"获取项目列表失败：{projectsData.error}");
-                    return;
-                }
+                var (error, projects) = await manager.GetProjectsAsync();
+                if (version != _sessionVersion) return;
+                if (error != null)
+                    LogMessages.Add($"获取项目列表失败：{error}");
                 else
-                {
-                    var projects = projectsData.projects;
-                    GenRuntimeProjects(projects);
-                }
+                    MergeProjects(projects);
+
+                if (CurrentSettingIndex < 0)
+                    InitCurrentSetting();
+                else if (CurrentSettingIndex < Settings.Count)
+                    _ = UpdateButtonState(Settings[CurrentSettingIndex]);
+            }
+            catch (Exception ex)
+            {
+                if (version == _sessionVersion) OnError?.Invoke($"加载项目时出错：{ex.Message}");
             }
         }
+
         private void LoadLocalSettings()
         {
             var localSettings = SettingHelper.LoadOrCreateSetting();
@@ -162,31 +171,12 @@ namespace NHLauncher.ViewModels
             }
             InitCurrentSetting();
         }
-        public async Task RepairSetting(string projectId)
+        public Task RepairSetting(string projectId)
         {
-            if (!await LauncherUpdateManager.HasInternetAsync())
-            {
-                LogMessages.Add("当前为离线模式，请检查您的网络情况。");
-                return;
-            }
+            var setting = Settings.FirstOrDefault(x => x.ProjectId == projectId);
+            if (setting == null || Downloading) return Task.CompletedTask;
             LogMessages.Add("开始修复应用...");
-            try
-            {
-                var setting = Settings.FirstOrDefault(x => x.ProjectId == projectId);
-                Downloading = true;
-                var updater = new LauncherUpdater(setting!.Setting, manager);
-                await updater.UpdateAllAsync(new ProgressReport(this), DownloadCallback);
-                LogMessages.Add("修复完成，点击启动按钮启动。");
-                _ = UpdateButtonState(setting);
-            }
-            catch (Exception ex)
-            {
-                OnError?.Invoke(ex.Message);
-            }
-            finally
-            {
-                Downloading = false;
-            }
+            return DownloadAsync(setting, full: true, repair: true);
         }
 
         partial void OnCurrentSettingIndexChanged(int oldValue, int newValue)
@@ -206,38 +196,30 @@ namespace NHLauncher.ViewModels
                 LauncherButtonEnabled = false;
             }
         }
-        public async Task CheckUpdate()
+        public Task CheckUpdate()
         {
-            if (!await LauncherUpdateManager.HasInternetAsync())
+            if (Downloading || !TryGetCurrentSetting(out var current)) return Task.CompletedTask;
+            return UpdateButtonState(current, manual: true);
+        }
+
+        public async Task LauncherButtonCommand()
+        {
+            if (Downloading || !TryGetCurrentSetting(out var current)) return;
+            if (CurrentButtonState != LauncherButtonState.Launch)
             {
-                LogMessages.Add("当前为离线模式，请检查您的网络情况。");
+                await DownloadAsync(current, full: CurrentButtonState == LauncherButtonState.Download);
                 return;
             }
-            if (!TryGetCurrentSetting(out var current)) return;
 
             try
             {
-                var updater = new LauncherUpdater(current.Setting, manager);
-                bool hasUpdate = await updater.HasUpdateAsync();
-
-                string localFile = Path.Combine(AppContext.BaseDirectory, current.Setting.LocalPath, current.Setting.AppName)
-                                    .Replace('/', Path.DirectorySeparatorChar)
-                                    .Replace('\\', Path.DirectorySeparatorChar);
-                if (!File.Exists(localFile))
+                Process.Start(new ProcessStartInfo
                 {
-                    CurrentButtonState = LauncherButtonState.Download;
-                    return;
-                }
-                if (hasUpdate)
-                {
-                    LogMessages.Add("检测到最新版本，是否更新？");
-                    CurrentButtonState = LauncherButtonState.Update;
-                }
-                else
-                {
-                    LogMessages.Add("当前已是最新版本。");
-                    CurrentButtonState = LauncherButtonState.Launch;
-                }
+                    FileName = ExecutablePath(current),
+                    WorkingDirectory = AppContext.BaseDirectory,
+                    UseShellExecute = true
+                });
+                OnStart?.Invoke();
             }
             catch (Exception ex)
             {
@@ -245,44 +227,26 @@ namespace NHLauncher.ViewModels
             }
         }
 
-        public async Task LauncherButtonCommand()
+        private async Task DownloadAsync(LauncherSettingWrapper setting, bool full, bool repair = false)
         {
+            ++_checkVersion;
+            Downloading = true;
+            DownloadProgress = 0;
+            DownloadText = "正在获取清单...";
+            var report = _activeProgress = new ProgressReport(this);
             try
             {
-                if (!TryGetCurrentSetting(out var current)) return;
+                using var updater = new LauncherUpdater(setting.Setting, manager);
+                if (full)
+                    await updater.UpdateAllAsync(report, report.ReportFile);
+                else
+                    await updater.UpdateAsync(report, report.ReportFile);
 
-                switch (CurrentButtonState)
-                {
-                    case LauncherButtonState.Download:
-                        Downloading = true;
-                        var updater1 = new LauncherUpdater(current.Setting, manager);
-                        await updater1.UpdateAllAsync(new ProgressReport(this), DownloadCallback);
-                        break;
-                    case LauncherButtonState.Update:
-                        Downloading = true;
-                        var updater2 = new LauncherUpdater(current.Setting, manager);
-                        await updater2.UpdateAsync(new ProgressReport(this), DownloadCallback);
-                        break;
-                    case LauncherButtonState.Launch:
-                        try
-                        {
-                            Process.Start(new ProcessStartInfo
-                            {
-                                FileName = Path.Combine(current.Setting.LocalPath, current.Setting.AppName),
-                                WorkingDirectory = AppContext.BaseDirectory,
-                                UseShellExecute = true
-                            });
-                            OnStart?.Invoke();
-                        }
-                        catch (Exception ex)
-                        {
-                            OnError?.Invoke(ex.Message);
-                        }
-                        break;
-                }
-
-                // 更新按钮状态
-                _ = UpdateButtonState(current);
+                DownloadProgress = 100;
+                DownloadText = "下载完成！";
+                if (repair) LogMessages.Add("修复完成。");
+                if (IsSelected(setting))
+                    CurrentButtonState = File.Exists(ExecutablePath(setting)) ? LauncherButtonState.Launch : LauncherButtonState.Download;
             }
             catch (Exception ex)
             {
@@ -290,43 +254,41 @@ namespace NHLauncher.ViewModels
             }
             finally
             {
+                _activeProgress = null;
                 Downloading = false;
             }
         }
 
-        private async Task UpdateButtonState(LauncherSettingWrapper setting)
-        {
-            string localFile = Path.Combine(AppContext.BaseDirectory, setting.Setting.LocalPath, setting.Setting.AppName)
-                                .Replace('/', Path.DirectorySeparatorChar)
-                                .Replace('\\', Path.DirectorySeparatorChar);
+        private bool IsSelected(LauncherSettingWrapper setting)
+            => CurrentSettingIndex >= 0 && CurrentSettingIndex < Settings.Count && Settings[CurrentSettingIndex] == setting;
 
-            if (!File.Exists(localFile))
+        private static string ExecutablePath(LauncherSettingWrapper setting)
+            => Combine(AppContext.BaseDirectory, setting.Setting.LocalPath, setting.Setting.AppName);
+
+        private async Task UpdateButtonState(LauncherSettingWrapper setting, bool manual = false)
+        {
+            var version = ++_checkVersion;
+            if (!File.Exists(ExecutablePath(setting)))
             {
                 CurrentButtonState = LauncherButtonState.Download;
+                return;
             }
-            else if (!await LauncherUpdateManager.HasInternetAsync())
+
+            if (!manual) CurrentButtonState = LauncherButtonState.Launch;
+            if (Downloading || (!manual && !IsLoggedIn)) return;
+            try
             {
-                CurrentButtonState = LauncherButtonState.Launch;
+                using var updater = new LauncherUpdater(setting.Setting, manager);
+                var hasUpdate = await updater.HasUpdateAsync();
+                // 旧请求返回时，用户可能已经切换了应用或开始了下载。
+                if (version != _checkVersion || !IsSelected(setting)) return;
+                CurrentButtonState = hasUpdate ? LauncherButtonState.Update : LauncherButtonState.Launch;
+                if (manual)
+                    LogMessages.Add(hasUpdate ? "检测到新版本，点击更新按钮下载。" : "当前已是最新版本。");
             }
-            else
+            catch (Exception ex)
             {
-                try
-                {
-                    var updater = new LauncherUpdater(setting.Setting, manager);
-                    bool hasUpdate = await updater.HasUpdateAsync();
-                    if (hasUpdate)
-                    {
-                        CurrentButtonState = LauncherButtonState.Update;
-                    }
-                    else
-                    {
-                        CurrentButtonState = LauncherButtonState.Launch;
-                    }
-                }
-                catch
-                {
-                    CurrentButtonState = LauncherButtonState.Launch;
-                }
+                if (manual && version == _checkVersion && IsSelected(setting)) OnError?.Invoke(ex.Message);
             }
         }
 
@@ -349,72 +311,38 @@ namespace NHLauncher.ViewModels
 
         public void LoginCommand()
         {
-            if (!LauncherUpdateManager.HasInternet())
-            {
-                LogMessages.Add("当前为离线模式，请检查您的网络情况。");
-                return;
-            }
-            var loginWindow = new LoginWindow(new LoginViewModel()
+            var loginWindow = new LoginWindow(new LoginViewModel
             {
                 manager = manager,
-                OnLoginSuccess = async (account) =>
+                OnLoginSuccess = async account =>
                 {
-                    try
-                    {
-                        LogMessages.Add($"欢迎回来，{account}！");
-                        UserName = account;
-                        IsLoggedIn = true;
-
-                        var (err, projects) = await manager.GetProjectsAsync();
-                        if (err != null)
-                        {
-                            LogMessages.Add($"获取项目列表失败：{err}");
-                            return;
-                        }
-
-                        bool flowControl = GenRuntimeProjects(projects);
-                        if (!flowControl) return;
-                    }
-                    catch (Exception ex)
-                    {
-                        OnError?.Invoke($"加载项目时出错：{ex.Message}");
-                    }
+                    LogMessages.Add($"欢迎回来，{account}！");
+                    await LoadAccountAsync(account);
                 }
             });
-
             loginWindow.Show();
         }
 
-        private bool GenRuntimeProjects(List<Project>? projects, bool clearLoacal = false)
+        private void MergeProjects(List<Project>? projects)
         {
-            if (clearLoacal)
-                Settings?.Clear();
-            if (projects == null || projects.Count == 0) return false;
+            if (projects == null || projects.Count == 0) return;
 
-            foreach (var p in projects)
+            var ids = Settings.Select(item => item.ProjectId).ToHashSet(StringComparer.Ordinal);
+            var count = Settings.Count;
+            foreach (var project in projects)
             {
-                if (Settings?.Any(x => x.ProjectId == p.ProjectName) ?? false)
-                    continue;
+                if (!ids.Add(project.ProjectName)) continue;
 
                 var setting = LauncherSetting.CreateInstance();
-                setting.ProjectId = p.ProjectName;
+                setting.ProjectId = project.ProjectName;
                 setting.API = manager.Endpoint;
-                setting.RemotePath = p.TargetPath;
+                setting.RemotePath = project.TargetPath;
                 setting.UseCdn = false;
-
-                Settings?.Add(new LauncherSettingWrapper(
-                    SelectSetting,
-                    DeleteSetting,
-                    ModifySetting,
-                    RepairSetting,
-                    OpenFolder,
-                    setting
-                ));
-                SettingHelper.SaveSetting(Settings!);
+                Settings.Add(new LauncherSettingWrapper(
+                    SelectSetting, DeleteSetting, ModifySetting, RepairSetting, OpenFolder, setting));
             }
-            InitCurrentSetting();
 
-            return true;
+            if (Settings.Count != count) SettingHelper.SaveSetting(Settings);
         }
 
         private void InitCurrentSetting()
@@ -424,16 +352,14 @@ namespace NHLauncher.ViewModels
 
         public async Task LogoutCommand()
         {
-            var str = await manager.LogoutAsync();
-            if (str != "成功")
-            {
-                OnError?.Invoke(str);
-            }
-            else
-            {
-                UserName = "";
-                IsLoggedIn = false;
-            }
+            ++_sessionVersion;
+            ++_checkVersion;
+            var result = await manager.LogoutAsync();
+            UserName = "";
+            IsLoggedIn = false;
+            if (CurrentSettingIndex >= 0 && CurrentSettingIndex < Settings.Count)
+                await UpdateButtonState(Settings[CurrentSettingIndex]);
+            if (result != "成功") OnError?.Invoke(result);
         }
 
         public void SetCommand()
@@ -456,35 +382,39 @@ namespace NHLauncher.ViewModels
             Environment.Exit(10010);
         }
 
-        private void DownloadCallback(string commandFile)
+        private sealed class ProgressReport(MainViewModel owner) : IProgress<double>
         {
-            if (string.IsNullOrEmpty(commandFile)) return;
-
-            char command = commandFile[0];
-            string str = commandFile.Length > 1 ? commandFile[1..] : "";
-
-            DownloadText = command switch
-            {
-                's' => $"已存在 {str}，跳过下载。",
-                'd' => $"正在下载 {str}...",
-                'c' => "下载完成！",
-                _ => DownloadText
-            };
-
-            if (command != 'c' && command != 'd' && command != 's')
-                LogMessages.Add($"未知下载命令: {commandFile}");
-        }
-
-        public class ProgressReport : IProgress<double>
-        {
-            private readonly MainViewModel _viewModel;
-            public ProgressReport(MainViewModel viewModel) => _viewModel = viewModel;
+            private volatile int _value;
+            private volatile string? _message;
+            private int _queued;
 
             public void Report(double value)
             {
-                _viewModel.DownloadProgress = (int)value;
-                if (value >= 100)
-                    _viewModel.Downloading = false;
+                _value = (int)value;
+                QueueRefresh();
+            }
+
+            public void ReportFile(string message)
+            {
+                if (message == "c") return;
+                _message = message;
+                QueueRefresh();
+            }
+
+            private void QueueRefresh()
+            {
+                if (System.Threading.Interlocked.Exchange(ref _queued, 1) != 0) return;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    System.Threading.Interlocked.Exchange(ref _queued, 0);
+                    if (owner._activeProgress != this) return;
+                    owner.DownloadProgress = _value;
+                    var message = _message;
+                    if (string.IsNullOrEmpty(message)) return;
+                    owner.DownloadText = message[0] == 's'
+                        ? $"已存在 {message[1..]}，跳过下载。"
+                        : $"正在下载 {message[1..]}...";
+                });
             }
         }
     }
@@ -516,7 +446,7 @@ namespace NHLauncher.ViewModels
             SelectCommand = new RelayCommand(() => select?.Invoke(setting.ProjectId));
             DeleteCommand = new RelayCommand(() => delete?.Invoke(setting.ProjectId));
             ModifyCommand = new RelayCommand(() => modify?.Invoke(setting.ProjectId));
-            RepairCommand = new RelayCommand(() => repair?.Invoke(setting.ProjectId));
+            RepairCommand = new AsyncRelayCommand(() => repair(setting.ProjectId));
             OpenFolderCommand = new RelayCommand(() => openFolder?.Invoke(setting.ProjectId));
         }
     }
