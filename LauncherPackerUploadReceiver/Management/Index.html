@@ -43,6 +43,7 @@ input,textarea{width:100%;font-weight:400;min-width:0}
 #projects button[aria-current=true]{background:#e3f3f0;color:#035a52;border-color:#a8d8d1}
 #projects small{display:block;font-weight:400}
 #audit{margin-bottom:16px;padding:12px 18px}
+#cleanupInfo{overflow-wrap:anywhere}
 #auditLog{max-height:320px;overflow:auto;margin-top:10px;overflow-wrap:anywhere}
 #auditLog article{padding:10px 0;border-top:1px solid var(--line)}
 #auditLog small{display:block}
@@ -138,6 +139,15 @@ section+section{margin-top:22px;border-top:1px solid #e1e9ec;padding-top:20px}
 <div class="row"><span class="sub" id="minimum"></span><button class="end" id="requireUpdate">设为强制</button><button id="clearMinimum">取消限制</button></div>
 <div id="versions"></div>
 </section>
+<section hidden id="storage">
+<details id="cleanup"><summary>清理历史版本</summary>
+<p class="sub">保留最近的历史版本、灰度稳定版和最近 24 小时的文件。仅清理过期清单和没有引用的存储对象，操作无法撤销。</p>
+<div class="fields"><label>至少保留的历史版本数<input type="number" id="keep" min="1" max="100" step="1" value="5" required></label>
+<button id="previewCleanup">预览清理范围</button></div>
+<p id="cleanupInfo" role="status"></p>
+<button class="danger" hidden id="applyCleanup">确认清理</button>
+</details>
+</section>
 </div>
 </div>
 </div>
@@ -224,6 +234,7 @@ async function loadMetrics(){
 $('period').onchange=()=>run(loadMetrics)
 async function choose(item) {
     project=item
+    resetCleanup()
     renderList()
     clearCode()
     $('detail').hidden=!project
@@ -290,12 +301,39 @@ function showRole(){
     const {name,role}=state.admin
     const labels={Owner:'全权管理员',Publisher:'版本发布',Operations:'运营管理',Viewer:'只读'}
     $('operator').textContent=name+' · '+labels[role]
-    $('audit').hidden=role!=='Owner'
+    $('audit').hidden=$('storage').hidden=role!=='Owner'
     const operate=role==='Operations'||role==='Owner'
     for (const id of ['toggle','permissions','saveListing'])$(id).hidden=!operate
     for(const input of $('listing').querySelectorAll('input,textarea'))input.readOnly=!operate
     for(const id of ['requireUpdate','clearMinimum','rolloutEdit'])$(id).hidden=!canPublish()
 }
+let pendingCleanup
+function resetCleanup(){
+    pendingCleanup=null
+    $('applyCleanup').hidden=true
+    $('cleanupInfo').textContent=''
+}
+$('keep').oninput=resetCleanup
+$('previewCleanup').onclick=()=>run(async()=>{
+    resetCleanup()
+    if(!$('keep').checkValidity())throw new Error('请填写 1 到 100 的整数。')
+    const request={targetPath:project.targetPath,keep:$('keep').value}
+    const plan=await api('previewcleanup',request)
+    const text='将删除 '+plan.versions.length+' 个历史版本和 '+plan.objects+' 个无引用对象，约 '+(plan.bytes/1048576).toFixed(2)+' MB。'
+    if(!plan.objects&&!plan.versions.length){$('cleanupInfo').textContent='当前没有可安全清理的文件。';return}
+    $('cleanupInfo').textContent=text+plan.versions.join('、')
+    pendingCleanup={...request,confirmation:plan.confirmation}
+    $('applyCleanup').hidden=false
+})
+$('applyCleanup').onclick=()=>run(async()=>{
+    const request=pendingCleanup
+    if(!request||request.targetPath!==project.targetPath||request.keep!==$('keep').value)return resetCleanup()
+    if(!confirm(project.targetPath+'　'+$('cleanupInfo').textContent+' 确认永久删除？'))return
+    resetCleanup()
+    const result=await api('cleanup',request)
+    await choose(project)
+    $('cleanupInfo').textContent='已清理 '+result.versions.length+' 个历史版本和 '+result.objects+' 个无引用对象。'
+})
 const auditLabels={register:'注册账号',givepower:'授予权限',revokepower:'撤销权限',issuecode:'生成兑换码',setlisting:'保存资料',setaccess:'变更免费状态',upload:'上传',setminimum:'更新策略',rollout:'扩大灰度',rollback:'回滚版本',audit:'读取日志',cleanup:'清理历史'}
 let cursor
 async function loadAudit(append=false){

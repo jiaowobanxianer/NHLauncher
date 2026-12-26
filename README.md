@@ -249,7 +249,9 @@ Windows 客户端通过当前系统用户的数据保护机制保存离线记录
 
 服务端文件根目录为 **ContentRootPath 的父目录**，然后拼接请求的 `targetPath`。例如服务内容根目录为 `/srv/launcher/api`，上传路径为 `MyGame/Win`，实际文件存放在 `/srv/launcher/MyGame/Win`。
 
-上传的应用文件保存在项目目录下的 `.nh-releases/objects`，按 SHA-256 去重。上传普通文件只会暂存内容。提交根清单时，服务端检查版本递增、路径、摘要和长度，所有文件齐备后才切换 `manifest.json`。旧版清单和原目录仍可读取，首次增量发布会导入新清单继续引用的旧文件。请保留原目录和 `.nh-releases` 的备份，暂存文件与历史版本暂不自动清除。
+上传的应用文件保存在项目目录下的 `.nh-releases/objects`，按 SHA-256 去重。上传普通文件只会暂存内容。提交根清单时，服务端检查版本递增、路径、摘要和长度，所有文件齐备后才切换 `manifest.json`。旧版清单和原目录仍可读取，首次增量发布会导入新清单继续引用的旧文件。请保留原目录和 `.nh-releases` 的备份。
+
+默认不自动清理。全权管理员可在管理页选择至少保留的历史版本数（1 到 100，默认 5），先预览版本和回收空间，再确认永久删除。当前版、灰度稳定版、最近 24 小时的清单及对象、服务进程最近一小时内读取的历史下载版本和所有保留清单引用的对象受保护。预览后范围变化须重新确认。清理不触及旧版原始文件。删除的版本将无法回滚，长时间暂停的客户端可能需要改用最新版本重新校验。
 
 API 按生效清单解析文件并流式返回。CDN 需要单独按发布产物的原相对路径同步，不能把服务端对象目录直接用作静态镜像。静态服务需要提供以下地址对应的文件。
 
@@ -378,6 +380,7 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 | `activity` | 按授权项目上报一次 `activity=download` 或 `activity=launch` | 有效 Cookie |
 | `metrics` | 查询指定项目统计，`days` 可选 1、7、30，默认 7 | 管理 `apiKey` |
 | `audit` | 读取管理日志，传 `before` 读取指定 ID 之前的记录 | 全权管理员 |
+| `previewcleanup` / `cleanup` | 指定 `targetPath` 和 `keep`，执行时还须提交本次预览的 `confirmation` | 全权管理员 |
 | `givepower` | 授予项目权限，`days` 可填 1 到 3650，留空为永久。已有永久授权不会自动缩短 | 管理 `apiKey` |
 | `revokepower` | 撤销用户的显式授权，免费项目仍可访问 | 管理 `apiKey` |
 | `issuecode` | 按项目路径 `targetPath` 生成一次性兑换码，`days` 可指定兑换后的授权天数 | 管理 `apiKey` |
