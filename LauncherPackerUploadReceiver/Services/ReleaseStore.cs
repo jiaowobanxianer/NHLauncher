@@ -235,10 +235,21 @@ internal sealed partial class ReleaseStore(string root, IMemoryCache? cache)
         try
         {
             await File.WriteAllTextAsync(next, json, token);
-            if (old != null)
-                await File.WriteAllTextAsync(Path.Combine(_history, old.Version + ".json"), JsonConvert.SerializeObject(old), token);
             token.ThrowIfCancellationRequested();
+            // 登记还会核对发布角色与访问策略，拒绝时不能生成可回滚的历史版本。
             await register();
+            if (old != null)
+            {
+                var archive = Path.Combine(_history, old.Version + ".json");
+                var temp = Path.Combine(_history, Path.GetRandomFileName());
+                try
+                {
+                    await File.WriteAllTextAsync(temp, JsonConvert.SerializeObject(old), token);
+                    token.ThrowIfCancellationRequested();
+                    File.Move(temp, archive, overwrite: true);
+                }
+                finally { File.Delete(temp); }
+            }
             File.Move(next, Current, overwrite: true);
         }
         finally { File.Delete(next); }

@@ -64,6 +64,17 @@ public partial class PublicationTests
         Assert.Empty(_db.Projects);
         Assert.IsType<OkObjectResult>(await Send("manifest.json", manifest, "123"));
         Assert.False(_db.Projects.Single().IsFreeAccess);
+
+        // 已有项目在校验发布者权限时被拒绝，不应把当前版本加入历史。
+        var next = Index("20261226-120000", ("app.bin", "data"));
+        Assert.IsType<BadRequestObjectResult>(await Send("manifest.json", next, "true"));
+        var history = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await Call("releases")).Value);
+        Assert.Equal("20261226-110000", history.GetProperty("currentVersion").GetString());
+        Assert.Equal(0, history.GetProperty("versions").GetArrayLength());
+        Assert.IsType<OkObjectResult>(await Send("manifest.json", next, "false"));
+        var retry = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await Call("releases")).Value);
+        Assert.Equal("20261226-120000", retry.GetProperty("currentVersion").GetString());
+        Assert.Equal("20261226-110000", Assert.Single(retry.GetProperty("versions").EnumerateArray()).GetString());
     }
 
     [Fact]
