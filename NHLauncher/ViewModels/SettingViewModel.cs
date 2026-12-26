@@ -45,7 +45,7 @@ namespace NHLauncher.ViewModels
                 using var manager = new LauncherUpdateManager();
                 using var updater = new LauncherUpdater(setting, manager);
                 var localManifestPath = Path.Combine(AppContext.BaseDirectory, "manifest.json");
-                var local = File.Exists(localManifestPath) ? JsonConvert.DeserializeObject<Manifest>(File.ReadAllText(localManifestPath)) : null;
+                var local = updater.LoadInstalledManifest(localManifestPath);
                 var remote = await updater.GetRemoteManifestAsync();
                 var canUpdate = updater.HasUpdate(local, remote);
 

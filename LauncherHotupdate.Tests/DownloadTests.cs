@@ -201,6 +201,80 @@ public class DownloadTests : IDisposable
         Assert.Empty(_root.GetFileSystemInfos());
     }
 
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{\"Version\":\"invalid\", \"Files\":[]}")]
+    [InlineData("{\"Version\":\"20270101-010101\", \"Files\":null}")]
+    public async Task BrokenLocalIndexIsRebuiltWithoutDownloadingValidFiles(string damaged)
+    {
+        var settings = TestProject();
+        Directory.CreateDirectory(settings.LocalPath);
+        try
+        {
+            File.WriteAllText(settings.ManifestFile, damaged);
+            File.WriteAllText(Path.Combine(settings.LocalPath, "ok.bin"), "ok");
+            var remote = new Manifest
+            {
+                Version = "20260302-010101",
+                Files = [Entry("ok.bin", "ok"u8.ToArray()), Entry("new.bin", "new"u8.ToArray())]
+            };
+            var downloads = new ConcurrentQueue<string>();
+            using var client = new HttpClient(new Handler((request, _) =>
+            {
+                if (request.Method == HttpMethod.Post)
+                    return Task.FromResult(ManifestResponse(System.Text.Json.JsonSerializer.Serialize(remote)));
+                downloads.Enqueue(request.RequestUri!.Segments.Last());
+                return Task.FromResult(Response("new"u8.ToArray()));
+            }));
+            using var updater = new LauncherUpdater(settings, new LauncherDownloader(client));
+            Assert.True(await updater.HasUpdateAsync());
+            Assert.Equal(damaged, File.ReadAllText(settings.ManifestFile));
+            await updater.UpdateAsync();
+            Assert.Equal(new[] { "new.bin" }, downloads);
+            Assert.Equal("new", File.ReadAllText(Path.Combine(settings.LocalPath, "new.bin")));
+            Assert.False(await updater.HasUpdateAsync());
+        }
+        finally
+        {
+            Directory.Delete(settings.LocalPath, true);
+        }
+    }
+
+    [Theory]
+    [InlineData("该项目未上传manifest")]
+    [InlineData("{}")]
+    [InlineData("{\"Version\":\"20260302-010101\",\"Files\":[null]}")]
+    [InlineData("{\"Version\":\"20260302-010101\",\"Files\":null}")]
+    public async Task UnusableRemoteIndexCannotBeReportedAsUpToDateOrInstalled(string message)
+    {
+        var settings = TestProject();
+        using var client = new HttpClient(new Handler((_, _) => Task.FromResult(ManifestResponse(message))));
+        using var updater = new LauncherUpdater(settings, new LauncherDownloader(client));
+        try
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => updater.HasUpdateAsync());
+            await Assert.ThrowsAsync<InvalidDataException>(() => updater.UpdateAllAsync());
+            Assert.False(File.Exists(settings.ManifestFile));
+        }
+        finally
+        {
+            if (Directory.Exists(settings.LocalPath)) Directory.Delete(settings.LocalPath, true);
+        }
+    }
+
+    private static LauncherSetting TestProject()
+    {
+        var settings = LauncherSetting.CreateInstance();
+        settings.RemotePath = "test-" + Guid.NewGuid().ToString("N");
+        settings.API = Endpoint;
+        settings.UseCdn = true;
+        settings.ServerBaseUrl = "https://test.invalid";
+        return settings;
+    }
+
+    private static HttpResponseMessage ManifestResponse(string message) =>
+        Response(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { message }));
+
     private static Manifest.FileEntry Entry(string name, byte[] data)
         => new() { Path = name, Size = data.Length, Hash = Convert.ToHexString(SHA256.HashData(data)) };
 

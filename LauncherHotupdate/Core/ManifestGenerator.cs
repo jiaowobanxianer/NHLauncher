@@ -14,7 +14,7 @@ namespace LauncherHotupdate.Core
 
             var manifest = new Manifest
             {
-                Version = DateTime.Now.ToString("yyyyMMdd-HHmmss")
+                Version = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture)
             };
 
             var outputPath = Path.GetFullPath(outputFile);

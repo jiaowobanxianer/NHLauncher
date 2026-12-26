@@ -30,10 +30,23 @@ namespace LauncherHotupdate.Core
 
         public async Task<bool> HasUpdateAsync()
         {
-            var remote = await GetRemoteManifestAsync();
-            if (remote == null) return false;
-            var local = _downloader.LoadLocalManifest(_settings.ManifestFile);
+            var remote = await GetRemoteManifestAsync().ConfigureAwait(false);
+            var local = LoadInstalledManifest(_settings.ManifestFile);
             return HasUpdate(local, remote);
+        }
+
+        public Manifest? LoadInstalledManifest(string path)
+        {
+            // 本地清单只是索引。失效时按远程清单逐个校验，保留内容正确的文件。
+            try
+            {
+                var local = _downloader.LoadLocalManifest(path);
+                return local?.IsUsable() == true ? local : null;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
         }
 
         public bool HasUpdate(Manifest? local, Manifest? remote)
@@ -48,13 +61,17 @@ namespace LauncherHotupdate.Core
         public List<Manifest.FileEntry> GetDiff(Manifest? local, Manifest? remote)
             => _downloader.Compare(remote, local);
 
-        public async Task<Manifest?> GetRemoteManifestAsync(CancellationToken token = default)
+        public async Task<Manifest> GetRemoteManifestAsync(CancellationToken token = default)
         {
             token.ThrowIfCancellationRequested();
             if (_manager != null && !(await _manager.IsLoggedIn()).isLoggedIn)
                 throw new InvalidOperationException("请先登录。");
 
-            return await _downloader.LoadRemoteManifestAsync(_settings.API, _settings.RemotePath, token: token);
+            var remote = await _downloader.LoadRemoteManifestAsync(_settings.API, _settings.RemotePath, token: token)
+                .ConfigureAwait(false);
+            if (remote == null) throw new InvalidDataException("未获取到远程清单，请检查项目是否已发布。");
+            if (!remote.IsUsable()) throw new InvalidDataException("远程清单缺少有效的版本或文件信息。");
+            return remote;
         }
 
         public Task UpdateAsync(IProgress<double>? progress = null, Action<string>? callBack = null,
@@ -68,9 +85,8 @@ namespace LauncherHotupdate.Core
         private async Task UpdateInternalAsync(bool repair, IProgress<double>? progress,
             Action<string>? callBack, CancellationToken token)
         {
-            var remote = await GetRemoteManifestAsync(token)
-                ?? throw new InvalidDataException("未获取到远程清单，请检查项目是否已发布。");
-            var local = repair ? null : _downloader.LoadLocalManifest(_settings.ManifestFile);
+            var remote = await GetRemoteManifestAsync(token).ConfigureAwait(false);
+            var local = repair ? null : LoadInstalledManifest(_settings.ManifestFile);
             var diff = GetDiff(local, remote);
 
             // 下载器的完成信号只覆盖文件传输，更新成功还需要保存清单。

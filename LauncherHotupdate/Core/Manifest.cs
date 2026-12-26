@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace LauncherHotupdate.Core
 {
@@ -7,6 +8,15 @@ namespace LauncherHotupdate.Core
     {
         public string Version { get; set; } = string.Empty;
         public List<FileEntry> Files { get; set; } = new List<FileEntry>();
+
+        internal static bool TryParseVersion(string version, out DateTime parsed)
+            => DateTime.TryParseExact(version, "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out parsed);
+
+        internal bool IsUsable()
+            => TryParseVersion(Version, out _) && Files != null && Files.Count > 0 &&
+               Files.TrueForAll(file => file != null && !string.IsNullOrWhiteSpace(file.Path) &&
+                   file.Size >= 0 && file.Hash?.Length == 64);
 
         public class FileEntry
         {

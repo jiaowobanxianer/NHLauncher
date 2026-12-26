@@ -77,13 +77,13 @@ namespace LauncherHotupdate.Core
             }
 
             using var request = new HttpRequestMessage(HttpMethod.Post, api) { Content = form };
-            using var response = await _httpClient.SendAsync(request, token);
+            using var response = await _httpClient.SendAsync(request, token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 throw new Exception($"获取 manifest 失败: {await response.Content.ReadAsStringAsync()}");
             }
 
-            var json = await response.Content.ReadAsStringAsync();
+            var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var wrapper = JsonConvert.DeserializeObject<MessageWrapper>(json);
 
             if (string.IsNullOrWhiteSpace(wrapper?.message) ||
@@ -92,16 +92,21 @@ namespace LauncherHotupdate.Core
                 return null;
             }
             var manifest = JsonConvert.DeserializeObject<Manifest>(wrapper.message);
+            if (manifest?.Files == null || manifest.Files.Exists(file => file == null))
+                throw new InvalidDataException("远程清单的文件列表无效。");
             // 旧发布工具可能把上一次生成的清单也列为下载文件，其摘要与本次清单不符。
-            manifest?.Files.RemoveAll(file => string.Equals(file.Path, "manifest.json", StringComparison.OrdinalIgnoreCase));
+            manifest.Files.RemoveAll(file => string.Equals(file.Path, "manifest.json", StringComparison.OrdinalIgnoreCase));
             return manifest;
         }
 
         public Manifest? LoadLocalManifest(string path)
         {
-            return File.Exists(path)
-                ? JsonConvert.DeserializeObject<Manifest>(File.ReadAllText(path))
-                : null;
+            if (!File.Exists(path)) return null;
+            using var stream = File.OpenText(path);
+            using var reader = new JsonTextReader(stream);
+            var serializer = JsonSerializer.CreateDefault();
+            serializer.CheckAdditionalContent = true;
+            return serializer.Deserialize<Manifest>(reader);
         }
 
         #endregion
@@ -124,8 +129,7 @@ namespace LauncherHotupdate.Core
 
         private static DateTime ParseVersion(string version, string tag)
         {
-            if (DateTime.TryParseExact(version, "yyyyMMdd-HHmmss", null,
-                System.Globalization.DateTimeStyles.None, out var time))
+            if (Manifest.TryParseVersion(version, out var time))
                 return time;
 
             throw new FormatException($"{tag} manifest 版本号格式错误: {version}");
