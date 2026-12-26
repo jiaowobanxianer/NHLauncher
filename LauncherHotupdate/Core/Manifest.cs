@@ -12,6 +12,8 @@ namespace LauncherHotupdate.Core
         public string? StableVersion { get; set; }
         [Newtonsoft.Json.JsonIgnore]
         public bool SupportsRollout { get; internal set; }
+        [Newtonsoft.Json.JsonIgnore]
+        public DateTime? OfflineUntilUtc { get; internal set; }
         public bool RequiresUpdate(string? installedVersion) => MinimumVersion != null &&
             (!TryParseVersion(installedVersion ?? "", out _) || string.CompareOrdinal(installedVersion, MinimumVersion) < 0);
         [Newtonsoft.Json.JsonIgnore]

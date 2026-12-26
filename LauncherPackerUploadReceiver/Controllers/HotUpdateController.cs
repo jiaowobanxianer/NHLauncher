@@ -191,6 +191,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
             ProjectListing? data;
             try { data = Newtonsoft.Json.JsonConvert.DeserializeObject<ProjectListing>(json); }
             catch (Newtonsoft.Json.JsonException) { return BadRequest("应用资料格式无效。"); }
+            if (data?.OfflineHours is < 0 or > 168) return BadRequest("离线时长应为 0 到 168 小时。");
             if (data == null || data.DisplayName?.Length > 80 || data.Channel?.Length > 40 ||
                 data.Platform?.Length > 40 || data.Notice?.Length > 1000 || data.Summary?.Length > 1000)
                 return BadRequest("请检查名称、平台、渠道、简介和公告的长度。");
@@ -337,9 +338,10 @@ namespace LauncherPakcerUploadReceiver.Controllers
         {
             if (!TryNormalize(ref targetPath)) return BadRequest("项目路径无效");
             int? bucket = null;
+            UserAccount? user = null;
             if (string.IsNullOrWhiteSpace(_apiKey) || apiKey != _apiKey)
             {
-                var user = await GetUserFromTokenAsync();
+                user = await GetUserFromTokenAsync();
                 if (user == null) return Unauthorized("未登录或登录已过期");
                 if (await AccessibleProjectAsync(user, targetPath) != targetPath) return StatusCode(403, "无权访问该项目");
                 bucket = LauncherPackerUploadReceiver.Services.ReleaseStore.Bucket(targetPath, user.Id);
@@ -348,14 +350,34 @@ namespace LauncherPakcerUploadReceiver.Controllers
             var store = Store(targetPath);
             if (System.IO.File.Exists(store.Current))
             {
-                var isFree = await _db.Projects.Where(p => p.TargetPath == targetPath)
-                    .Select(p => (bool?)p.IsFreeAccess).FirstOrDefaultAsync();
+                var project = await _db.Projects.AsNoTracking().FirstOrDefaultAsync(p => p.TargetPath == targetPath);
                 var token = HttpContext.RequestAborted;
                 var message = bucket.HasValue ? await store.ReadForUserAsync(bucket.Value, token) : await store.ReadAsync(token);
-                return Ok(new { hasManifest = true, isFree, supportsRollout = true, message });
+                DateTime? offlineUntilUtc = null;
+                if (user != null && project != null && await store.ListingAsync(token) is { OfflineHours: > 0 and <= 168 } listing)
+                    offlineUntilUtc = await OfflineUntilAsync(project, user, listing.OfflineHours);
+                return Ok(new { hasManifest = true, isFree = project?.IsFreeAccess, supportsRollout = true, offlineUntilUtc, message });
             }
 
             return Ok(new { hasManifest = false, message = "该项目未上传manifest" });
+        }
+
+        private async Task<DateTime?> OfflineUntilAsync(Project project, UserAccount user, int hours)
+        {
+            var now = DateTime.UtcNow;
+            var cookie = Request.Cookies["LauncherAuth"];
+            var session = await _db.UserSessions.Where(s => s.UserId == user.Id && s.Token == cookie)
+                .Select(s => s.ExpireUtc).FirstOrDefaultAsync();
+            var end = now.AddHours(hours);
+            if (session < end) end = session;
+            if (!project.IsFreeAccess && !user.AccessibleProjectIds.Contains(project.Id))
+            {
+                var grants = await ActiveGrants(user.Id, now).Where(g => g.ProjectId == project.Id)
+                    .Select(g => g.ExpiresUtc).ToListAsync();
+                if (grants.Count == 0) return null;
+                if (!grants.Contains(null) && grants.Max() is DateTime expiry && expiry < end) end = expiry;
+            }
+            return end > now ? DateTime.SpecifyKind(end, DateTimeKind.Utc) : null;
         }
 
         private async Task<IActionResult> SetPolicyAsync(string path, string? apiKey, string? version, bool? required, int? rollout)

@@ -176,6 +176,36 @@ public class PublicationTests : IDisposable
     }
 
     [Fact]
+    public async Task OfflineAccessIsOptInAndCappedByBothTrialAndSession()
+    {
+        var user = await SignIn();
+        await Call("upload", files: [Upload("game.bin", "test")]);
+        await Publish(Index("20261001-120000", ("game.bin", "test")));
+        Task<IActionResult> Configure(int hours) => _api.HandleCommand("setlisting", Target, null, Key, null,
+            null, null, null, listing: JsonSerializer.Serialize(new { OfflineHours = hours }));
+        async Task<DateTime?> Read(string? key = null)
+        {
+            var result = Assert.IsType<OkObjectResult>(await Call("getmanifest", apiKey: key));
+            return (await ReadResponse(JsonSerializer.Serialize(result.Value)))!.OfflineUntilUtc;
+        }
+        Assert.Null(await Read());
+        Assert.IsType<BadRequestObjectResult>(await Configure(169));
+        Assert.IsType<OkObjectResult>(await Configure(168));
+        Assert.Null(await Read(Key));
+        Assert.Equal((await _db.UserSessions.SingleAsync()).ExpireUtc, await Read());
+        await Call("setaccess", free: "false");
+        await Call("givepower", user: user.UserName, projects: Target, days: 1);
+        var trial = await _db.ProjectGrants.SingleAsync();
+        trial.ExpiresUtc = DateTime.UtcNow.AddMinutes(15);
+        await _db.SaveChangesAsync();
+        Assert.Equal(trial.ExpiresUtc, await Read());
+        await Configure(0);
+        Assert.Null(await Read());
+        await Call("revokepower", user: user.UserName, projects: Target);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await Call("getmanifest", apiKey: null)).StatusCode);
+    }
+
+    [Fact]
     public async Task RolloutKeepsManifestAndFilesInTheSameGroupUntilPromotion()
     {
         await SignIn();

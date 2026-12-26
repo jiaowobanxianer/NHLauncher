@@ -10,6 +10,7 @@ namespace Launcher.Shared
         public string? Channel { get; set; }
         public string? Summary { get; set; }
         public string? Notice { get; set; }
+        public int OfflineHours { get; set; }
     }
 
     public class Project
