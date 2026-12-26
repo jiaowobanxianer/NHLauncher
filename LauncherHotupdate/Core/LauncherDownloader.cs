@@ -86,11 +86,13 @@ namespace LauncherHotupdate.Core
             var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var wrapper = JsonConvert.DeserializeObject<MessageWrapper>(json);
 
-            if (string.IsNullOrWhiteSpace(wrapper?.message) ||
-                wrapper.message.Contains("该项目未上传manifest"))
+            if (wrapper?.hasManifest == false || (wrapper?.hasManifest == null &&
+                (wrapper?.message == "该项目未上传manifest" || wrapper?.message == "该项目未上传 manifest")))
             {
                 return null;
             }
+            if (string.IsNullOrWhiteSpace(wrapper?.message))
+                throw new InvalidDataException("服务端没有返回有效的清单状态。");
             var manifest = JsonConvert.DeserializeObject<Manifest>(wrapper.message);
             if (manifest?.Files == null || manifest.Files.Exists(file => file == null))
                 throw new InvalidDataException("远程清单的文件列表无效。");
@@ -355,6 +357,7 @@ namespace LauncherHotupdate.Core
 
         public class MessageWrapper
         {
+            public bool? hasManifest { get; set; }
             public string message { get; set; } = string.Empty;
         }
         public void Dispose()

@@ -195,9 +195,10 @@ namespace LauncherPakcerUploadReceiver.Controllers
             await Task.Yield();
             string manifestFilePath = Path.Combine(GetPath(ref targetPath), "manifest.json");
             if (System.IO.File.Exists(manifestFilePath))
-                return Ok(new { message = System.IO.File.ReadAllText(manifestFilePath) });
+                return Ok(new { hasManifest = true, message = System.IO.File.ReadAllText(manifestFilePath) });
 
-            return Ok(new { message = "该项目未上传 manifest" });
+            // 保留旧发布工具可以识别的提示，新客户端使用独立的状态字段。
+            return Ok(new { hasManifest = false, message = "该项目未上传manifest" });
         }
 
         private async Task<IActionResult> UploadAsync(string targetPath, List<IFormFile>? files, string? apiKey, string? isFree)
