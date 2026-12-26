@@ -24,6 +24,7 @@ namespace NHLauncher.ViewModels
         public enum LauncherButtonState
         {
             Download,
+            Resume,
             Launch,
             Update
         }
@@ -211,7 +212,7 @@ namespace NHLauncher.ViewModels
         public async Task LauncherButtonCommand()
         {
             if (Downloading || !TryGetCurrentSetting(out var current)) return;
-            if (CurrentButtonState != LauncherButtonState.Launch)
+            if (current.Setting.InstallationPending || CurrentButtonState != LauncherButtonState.Launch)
             {
                 await DownloadAsync(current, full: CurrentButtonState == LauncherButtonState.Download);
                 return;
@@ -279,6 +280,8 @@ namespace NHLauncher.ViewModels
             }
             finally
             {
+                if (IsSelected(setting) && setting.Setting.InstallationPending)
+                    CurrentButtonState = LauncherButtonState.Resume;
                 _activeProgress = null;
                 _downloadCancellation = null;
                 CancelPending = false;
@@ -295,6 +298,12 @@ namespace NHLauncher.ViewModels
         private async Task UpdateButtonState(LauncherSettingWrapper setting, bool manual = false)
         {
             var version = ++_checkVersion;
+            if (setting.Setting.InstallationPending)
+            {
+                CurrentButtonState = LauncherButtonState.Resume;
+                if (manual) LogMessages.Add("上次安装未完成，请继续安装。");
+                return;
+            }
             if (!File.Exists(ExecutablePath(setting)))
             {
                 CurrentButtonState = LauncherButtonState.Download;

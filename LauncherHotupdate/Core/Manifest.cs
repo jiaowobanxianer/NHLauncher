@@ -17,7 +17,8 @@ namespace LauncherHotupdate.Core
 
         internal bool IsUsable()
             => TryParseVersion(Version, out _) && Files != null && Files.Count > 0 &&
-               Files.TrueForAll(file => file != null && !string.IsNullOrWhiteSpace(file.Path) &&
+               Files.TrueForAll(file => file != null && LauncherSetting.IsRelativePath(file.Path?.Replace('\\', '/') ?? "") &&
+                   !string.Equals(file.Path, LauncherSetting.PendingName, StringComparison.OrdinalIgnoreCase) &&
                    file.Size >= 0 && file.Hash?.Length == 64);
 
         public class FileEntry

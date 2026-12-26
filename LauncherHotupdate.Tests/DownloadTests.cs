@@ -314,6 +314,63 @@ public class DownloadTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task RemovalOnlyUpdatePreservesModifiedFilesAndUntrackedSaves()
+    {
+        var settings = TestProject();
+        var folder = Directory.CreateDirectory(settings.LocalPath);
+        try
+        {
+            foreach (var name in new[] { "kept.txt", "obsolete.dll", "custom.ini" })
+                File.WriteAllText(Path.Combine(folder.FullName, name), "old");
+            var local = ManifestGenerator.GenerateManifest(folder.FullName, settings.ManifestFile);
+            local.Version = "20260101-000000";
+            File.WriteAllText(settings.ManifestFile, System.Text.Json.JsonSerializer.Serialize(local));
+            File.WriteAllText(Path.Combine(folder.FullName, "custom.ini"), "new");
+            File.WriteAllText(Path.Combine(folder.FullName, "player.save"), "save");
+            var remote = new Manifest { Version = "20260201-000000", Files = [Entry("kept.txt", "old"u8.ToArray())] };
+            using var client = new HttpClient(new Handler((request, _) =>
+            {
+                Assert.Equal(HttpMethod.Post, request.Method);
+                return Task.FromResult(ManifestResponse(System.Text.Json.JsonSerializer.Serialize(remote)));
+            }));
+            using var updater = new LauncherUpdater(settings, new LauncherDownloader(client));
+            Assert.True(await updater.HasUpdateAsync());
+            await updater.UpdateAsync();
+            Assert.False(File.Exists(Path.Combine(folder.FullName, "obsolete.dll")));
+            Assert.Equal("new", File.ReadAllText(Path.Combine(folder.FullName, "custom.ini")));
+            Assert.Equal("save", File.ReadAllText(Path.Combine(folder.FullName, "player.save")));
+            Assert.False(await updater.HasUpdateAsync());
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task InterruptedInstallRechecksAllFilesEvenIfVersionIsCurrent()
+    {
+        var settings = TestProject();
+        var folder = Directory.CreateDirectory(settings.LocalPath);
+        try
+        {
+            var path = Path.Combine(folder.FullName, "app.bin");
+            File.WriteAllText(path, "correct");
+            var manifest = ManifestGenerator.GenerateManifest(folder.FullName, settings.ManifestFile);
+            File.WriteAllText(path, "damaged");
+            var valid = false;
+            using var client = new HttpClient(new Handler((request, _) => Task.FromResult(
+                request.Method == HttpMethod.Post ? ManifestResponse(System.Text.Json.JsonSerializer.Serialize(manifest))
+                : Response(valid ? "correct"u8.ToArray() : "invalid"u8.ToArray()))));
+            using var updater = new LauncherUpdater(settings, new LauncherDownloader(client));
+            await Assert.ThrowsAsync<InvalidDataException>(() => updater.UpdateAllAsync());
+            Assert.True(settings.InstallationPending);
+            valid = true;
+            await updater.UpdateAsync();
+            Assert.Equal("correct", File.ReadAllText(path));
+            Assert.False(settings.InstallationPending);
+        }
+        finally { folder.Delete(true); }
+    }
+
     private static LauncherSetting TestProject()
     {
         var settings = LauncherSetting.CreateInstance();

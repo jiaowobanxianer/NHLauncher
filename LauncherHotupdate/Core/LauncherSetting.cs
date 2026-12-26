@@ -53,6 +53,9 @@ namespace LauncherHotupdate.Core
             ? path : throw new InvalidOperationException("请为项目配置有效的相对目录 RemotePath。");
         [JsonIgnore]
         public string ManifestFile => Path.Combine(LocalPath, "manifest.json");
+        internal const string PendingName = ".nhlauncher.pending";
+        [JsonIgnore]
+        public bool InstallationPending => TryGetLocalPath(out var path) && File.Exists(Path.Combine(path, PendingName));
 
         public bool TryGetLocalPath(out string path)
         {

@@ -16,6 +16,7 @@ namespace NHLauncher.Other
             return value switch
             {
                 MainViewModel.LauncherButtonState.Download => "下载",
+                MainViewModel.LauncherButtonState.Resume => "继续安装",
                 MainViewModel.LauncherButtonState.Launch => "启动",
                 MainViewModel.LauncherButtonState.Update => "更新",
                 _ => "启动"
@@ -27,6 +28,7 @@ namespace NHLauncher.Other
             return value switch
             {
                 "下载"  => MainViewModel.LauncherButtonState.Download,
+                "继续安装" => MainViewModel.LauncherButtonState.Resume,
                 "启动"  => MainViewModel.LauncherButtonState.Launch,
                 "更新"  => MainViewModel.LauncherButtonState.Update,
                 _ => MainViewModel.LauncherButtonState.Launch

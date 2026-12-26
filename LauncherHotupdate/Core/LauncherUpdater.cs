@@ -50,12 +50,13 @@ namespace LauncherHotupdate.Core
         }
 
         public bool HasUpdate(Manifest? local, Manifest? remote)
-            => _downloader.Compare(remote, local).Count > 0;
+            => HasUpdate(local, remote, out _);
 
         public bool HasUpdate(Manifest? local, Manifest? remote, out List<Manifest.FileEntry>? diff)
         {
             diff = _downloader.Compare(remote, local);
-            return diff.Count > 0;
+            return diff.Count > 0 || (remote != null && local != null &&
+                string.CompareOrdinal(remote.Version, local.Version) > 0 && remote.Files.Count < local.Files.Count);
         }
 
         public List<Manifest.FileEntry> GetDiff(Manifest? local, Manifest? remote)
@@ -86,8 +87,17 @@ namespace LauncherHotupdate.Core
             Action<string>? callBack, CancellationToken token)
         {
             var remote = await GetRemoteManifestAsync(token).ConfigureAwait(false);
-            var local = repair ? null : LoadInstalledManifest(_settings.ManifestFile);
-            var diff = GetDiff(local, remote);
+            var local = LoadInstalledManifest(_settings.ManifestFile);
+            var verifyAll = repair || _settings.InstallationPending;
+            var diff = GetDiff(verifyAll ? null : local, remote);
+            var install = verifyAll || local == null || string.CompareOrdinal(remote.Version, local.Version) > 0;
+            var marker = Path.Combine(_settings.LocalPath, LauncherSetting.PendingName);
+            if (install)
+            {
+                token.ThrowIfCancellationRequested();
+                Directory.CreateDirectory(_settings.LocalPath);
+                if (!File.Exists(marker)) File.WriteAllText(marker, remote.Version);
+            }
 
             // 下载器的完成信号只覆盖文件传输，更新成功还需要保存清单。
             void ReportFile(string message)
@@ -106,10 +116,43 @@ namespace LauncherHotupdate.Core
             }
 
             token.ThrowIfCancellationRequested();
-            if (local == null || string.CompareOrdinal(remote.Version, local.Version) > 0)
+            if (install)
+            {
+                if (local != null) RemoveObsoleteFiles(local, remote, token);
                 SaveManifest(remote);
+                File.Delete(marker);
+            }
             if (diff.Count == 0) progress?.Report(100);
             callBack?.Invoke("c");
+        }
+
+        private void RemoveObsoleteFiles(Manifest local, Manifest remote, CancellationToken token)
+        {
+            var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in remote.Files) keep.Add(file.Path.Replace('\\', '/'));
+            foreach (var file in local.Files)
+            {
+                token.ThrowIfCancellationRequested();
+                var relative = file.Path.Replace('\\', '/');
+                if (keep.Contains(relative) || relative.Equals("manifest.json", StringComparison.OrdinalIgnoreCase)) continue;
+                var path = Path.Combine(_settings.LocalPath, relative);
+                if (!File.Exists(path) || new FileInfo(path).Length != file.Size) continue;
+                // 只清理清单管理的原文件。存档、用户修改和链接指向的内容均保留。
+                if (IsLinked(path) || !string.Equals(ManifestGenerator.ComputeHash(path), file.Hash, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                token.ThrowIfCancellationRequested();
+                File.Delete(path);
+            }
+        }
+
+        private static bool IsLinked(string path)
+        {
+            for (FileSystemInfo? entry = new FileInfo(path); entry != null; entry =
+                entry is FileInfo file ? file.Directory : ((DirectoryInfo)entry).Parent)
+            {
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) return true;
+            }
+            return false;
         }
 
         public void StartLauncherInstall(Action<string> startUpdater)
