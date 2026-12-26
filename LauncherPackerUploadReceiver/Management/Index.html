@@ -106,6 +106,7 @@ section+section{margin-top:22px;border-top:1px solid #e1e9ec;padding-top:20px}
 </section>
 <section>
 <div class="row"><h3>版本历史</h3><span id="current" class="sub end"></span></div>
+<div class="row"><span class="sub" id="minimum"></span><button class="end" id="requireUpdate">设为强制</button><button id="clearMinimum">取消限制</button></div>
 <div id="versions"></div>
 </section>
 </div>
@@ -189,8 +190,22 @@ async function choose(item) {
     $('issue').disabled=project.isFreeAccess
     $('versions').replaceChildren()
     $('current').textContent=''
+    $('minimum').textContent=''
+    $('requireUpdate').disabled=$('clearMinimum').disabled=true
     const data=await api('releases',{targetPath:project.targetPath})
     $('current').textContent='当前版本  '+data.currentVersion
+    $('minimum').textContent=data.minimumVersion?'最低启动版本  '+data.minimumVersion:'可选更新'
+    $('requireUpdate').disabled=data.minimumVersion===data.currentVersion
+    $('clearMinimum').disabled=!data.minimumVersion
+    for (const [id,required] of [['requireUpdate',true],['clearMinimum',false]]) {
+        $(id).onclick=()=>run(async()=>{
+            const action=required?'将当前版本设为最低启动版本':'清除全部最低版本限制'
+            if (!confirm('确认对 '+project.targetPath+' '+action+'？')) return
+            await api('setminimum',{targetPath:project.targetPath,currentVersion:data.currentVersion,required})
+            await choose(project)
+            notify('已更新启动要求。')
+        })
+    }
     if(!data.versions.length)$('versions').append(node('p','尚无历史版本','sub'))
     for(const version of data.versions) {
         const row=node('div',version,'row')

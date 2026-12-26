@@ -127,6 +127,7 @@ namespace LauncherPacker
         private void LoadProject(PackerProject project)
         {
             CurrentProject = project;
+            RequireUpdate.IsChecked = false;
             IsFreeCheckBox.IsChecked = project.IsFree;
             FolderPathTextBox.Text = project.ProjectPath;
             RemoteURLText.Text = project.ProjectRemoteUrl;
@@ -463,6 +464,7 @@ namespace LauncherPacker
 
             // 获取远程清单也是上传流程的一部分，整个流程使用点击时的项目配置。
             var isFree = IsFreeCheckBox.IsChecked == true;
+            var required = RequireUpdate.IsChecked == true;
             var generation = ++_uploadGeneration;
             UploadButton.IsEnabled = GenerateManifest.IsEnabled = false;
             string currentFile = "";
@@ -477,6 +479,11 @@ namespace LauncherPacker
                     PrepareUpload(downloader, projectPath, manifestPath, remoteManifest));
                 if (filesToUpload.Count == 0)
                 {
+                    if (required)
+                    {
+                        MessageBox.Show("没有新版本。请在管理页调整当前版本的最低启动要求。");
+                        return;
+                    }
                     if (remoteManifest?.PublishedFree is bool publishedFree && publishedFree != isFree)
                     {
                         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -515,6 +522,7 @@ namespace LauncherPacker
                     content.Add(new StringContent(remotePath), "targetPath");
                     content.Add(new StringContent("Upload"), "cmd");
                     content.Add(new StringContent(isFree ? "" : "123"), "isFree");
+                    content.Add(new StringContent(required.ToString()), "required");
 
                     // 追踪当前批次内部各文件的实时进度
                     var fileUploadProgresses = new System.Collections.Concurrent.ConcurrentDictionary<string, long>();
@@ -579,6 +587,7 @@ namespace LauncherPacker
                 }
 
                 ++_uploadGeneration;
+                RequireUpdate.IsChecked = false;
                 UpdateProgressUI($"上传完成：{totalFiles} 个文件", 100);
                 MessageBox.Show($"上传完成，总文件 {totalFiles} 个，差异文件 {totalFiles - 1} 个。", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
             }
