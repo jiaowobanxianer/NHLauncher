@@ -39,6 +39,9 @@ namespace NHLauncher.ViewModels
         [ObservableProperty] private string? title = "NHLauncher";
         [ObservableProperty] private string? userName;
         [ObservableProperty] private bool isLoggedIn;
+        [ObservableProperty] private string activationCode = "";
+        [ObservableProperty] private string redemptionStatus = "";
+        [ObservableProperty] private bool redeeming;
         [ObservableProperty] private bool launcherButtonEnabled;
         private int _checkVersion;
         private int _sessionVersion;
@@ -397,9 +400,39 @@ namespace NHLauncher.ViewModels
             CurrentSettingIndex = Settings?.Count > 0 ? 0 : -1;
         }
 
+        public async Task RedeemCode()
+        {
+            if (Redeeming || !IsLoggedIn || Downloading) return;
+            if (string.IsNullOrWhiteSpace(ActivationCode))
+            {
+                RedemptionStatus = "请输入兑换码。";
+                return;
+            }
+            Redeeming = true;
+            RedemptionStatus = "正在兑换…";
+            try
+            {
+                var error = await manager.RedeemAsync(ActivationCode);
+                if (error != null)
+                {
+                    RedemptionStatus = error;
+                    return;
+                }
+                ActivationCode = "";
+                RedemptionStatus = "兑换成功。";
+                await RefreshProjects();
+            }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException)
+            {
+                RedemptionStatus = "未能确认兑换结果，请刷新应用列表。";
+            }
+            finally { Redeeming = false; }
+        }
+
         public async Task LogoutCommand()
         {
-            if (Downloading || !IsLoggedIn) return;
+            if (Downloading || Redeeming || !IsLoggedIn) return;
+            ActivationCode = RedemptionStatus = "";
             ++_sessionVersion;
             ++_checkVersion;
             var result = await manager.LogoutAsync();

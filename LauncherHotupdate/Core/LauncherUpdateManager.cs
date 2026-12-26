@@ -176,6 +176,20 @@ namespace LauncherHotupdate.Core
             catch (Exception ex) { return ($"异常：{ex.Message}", null); }
         }
 
+        public async Task<string?> RedeemAsync(string code)
+        {
+            var auth = LoadAuthData();
+            if (string.IsNullOrEmpty(auth?.Token)) return "请先登录。";
+            UpdateAuthCookie(auth.Token);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var form = BuildForm("redeem", ("code", code.Trim()));
+            using var response = await _httpClient.PostAsync(_endpoint, form, cts.Token).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode) return null;
+            if (response.StatusCode == HttpStatusCode.Conflict || response.StatusCode == HttpStatusCode.BadRequest)
+                return await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            return "兑换失败，请检查登录状态和服务端版本。";
+        }
+
         private class ProjectWrapper { public List<Project>? Projects { get; set; } }
 
         public void Dispose() => _httpClient.Dispose();

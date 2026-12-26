@@ -34,7 +34,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             [FromForm] string? isFree,
             [FromForm] string? version = null,
             [FromForm] string? currentVersion = null,
-            [FromForm] int? days = null)
+            [FromForm] int? days = null,
+            [FromForm] string? code = null)
         {
             if (string.IsNullOrWhiteSpace(cmd))
                 return BadRequest("缺少 cmd 参数");
@@ -49,6 +50,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 "setaccess" => await SetAccessAsync(targetPath, isFree, apiKey),
                 "givepower" => await ChangeAccessAsync(userName, projectNames, apiKey, grant: true, days),
                 "revokepower" => await ChangeAccessAsync(userName, projectNames, apiKey, grant: false),
+                "issuecode" => await IssueCodeAsync(apiKey, targetPath, days),
+                "redeem" => await RedeemAsync(code),
                 "getmanifest" => await GetProjectManifestAsync(targetPath ?? "", apiKey ?? ""),
                 "upload" => await UploadAsync(targetPath ?? "", files, apiKey, isFree ?? ""),
                 "download" => await DownloadAsync(targetPath ?? "", version),
@@ -172,6 +175,51 @@ namespace LauncherPakcerUploadReceiver.Controllers
         private IQueryable<ProjectGrant> ActiveGrants(int userId, DateTime now)
             => _db.ProjectGrants.Where(g => g.UserId == userId && g.RevokedUtc == null &&
                 (g.ExpiresUtc == null || g.ExpiresUtc > now));
+
+        private static string CodeDigest(string code)
+            => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(code)));
+
+        private async Task<IActionResult> IssueCodeAsync(string? apiKey, string? targetPath, int? days)
+        {
+            if (apiKey != _apiKey) return Unauthorized("无权限");
+            if (days is <= 0 or > 3650) return BadRequest("授权天数应为 1 到 3650，留空表示永久。");
+            var project = await _db.Projects.SingleOrDefaultAsync(p => p.TargetPath == targetPath);
+            if (project == null) return NotFound("请指定完整项目路径。");
+            if (project.IsFreeAccess) return BadRequest("免费项目无需兑换码。");
+            var code = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+            _db.ProjectGrants.Add(new ProjectGrant
+            {
+                ProjectId = project.Id, DurationDays = days, CreatedUtc = DateTime.UtcNow, CodeDigest = CodeDigest(code)
+            });
+            await _db.SaveChangesAsync();
+            Response.Headers.CacheControl = "no-store";
+            return Ok(new { code, days, project.TargetPath });
+        }
+
+        private async Task<IActionResult> RedeemAsync(string? code)
+        {
+            var user = await GetUserFromTokenAsync();
+            if (user == null) return Unauthorized("请先登录。");
+            code = code?.Trim().Replace("-", "").ToUpperInvariant();
+            if (code?.Length != 32 || !code.All(Uri.IsHexDigit)) return BadRequest("兑换码格式无效。");
+            var digest = CodeDigest(code);
+            var grant = await _db.ProjectGrants.AsNoTracking().SingleOrDefaultAsync(g => g.CodeDigest == digest);
+            if (grant == null || grant.UserId != null || grant.RevokedUtc != null)
+                return BadRequest("兑换码已使用或无效。");
+            var project = await _db.Projects.SingleAsync(p => p.Id == grant.ProjectId);
+            var now = DateTime.UtcNow;
+            if (project.IsFreeAccess || user.AccessibleProjectIds.Contains(project.Id) ||
+                await ActiveGrants(user.Id, now).AnyAsync(g => g.ProjectId == project.Id))
+                return Conflict("此项目已可访问，兑换码未消耗。");
+
+            var until = grant.DurationDays.HasValue ? now.AddDays(grant.DurationDays.Value) : (DateTime?)null;
+            var changed = await _db.ProjectGrants
+                .Where(g => g.Id == grant.Id && g.UserId == null && g.RevokedUtc == null)
+                .ExecuteUpdateAsync(update => update.SetProperty(g => g.UserId, user.Id)
+                    .SetProperty(g => g.GrantedUtc, now).SetProperty(g => g.ExpiresUtc, until));
+            if (changed != 1) return Conflict("兑换码已使用或无效。");
+            return Ok(new { message = $"已获得 {project.ProjectName} 的访问权限。", expiresUtc = until });
+        }
 
         private async Task<IActionResult> SetAccessAsync(string? targetPath, string? isFree, string? apiKey)
         {

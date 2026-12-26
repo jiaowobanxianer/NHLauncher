@@ -35,8 +35,8 @@ public class PublicationTests : IDisposable
 
     private Task<IActionResult> Call(string cmd, string target = Target, List<IFormFile>? files = null,
         string? free = null, string? apiKey = Key, string? user = null, string? projects = null,
-        string? version = null, string? current = null, int? days = null) =>
-        _api.HandleCommand(cmd, target, files, apiKey, user, null, projects, free, version, current, days);
+        string? version = null, string? current = null, int? days = null, string? code = null) =>
+        _api.HandleCommand(cmd, target, files, apiKey, user, null, projects, free, version, current, days, code);
 
     [Fact]
     public async Task FirstPublicationRecognizesActualServerResponse()
@@ -234,6 +234,30 @@ public class PublicationTests : IDisposable
         await _db.SaveChangesAsync();
         Assert.IsType<BadRequestObjectResult>(await Trial(2));
         Assert.Equal(1, (await Catalog()).GetArrayLength());
+    }
+
+    [Fact]
+    public async Task CodeIsSingleUseAndAnExistingGrantDoesNotConsumeAnotherCode()
+    {
+        _db.Projects.Add(new Launcher.Shared.Project { ProjectName = "Game", TargetPath = Target });
+        var user = await SignIn();
+        Assert.IsType<UnauthorizedObjectResult>(await Call("issuecode", apiKey: null));
+        async Task<string> Issue()
+        {
+            var issued = Assert.IsType<OkObjectResult>(await Call("issuecode", days: 14));
+            return JsonSerializer.SerializeToElement(issued.Value).GetProperty("code").GetString()!;
+        }
+        var code = await Issue();
+        Assert.NotEqual(code, (await _db.ProjectGrants.SingleAsync()).CodeDigest);
+        Assert.IsType<OkObjectResult>(await Call("redeem", apiKey: null, code: code.ToLowerInvariant()));
+        Assert.Equal(1, (await Catalog()).GetArrayLength());
+        Assert.IsType<BadRequestObjectResult>(await Call("redeem", apiKey: null, code: code));
+        var next = await Issue();
+        Assert.IsType<ConflictObjectResult>(await Call("redeem", apiKey: null, code: next));
+        _db.ChangeTracker.Clear();
+        Assert.IsType<OkObjectResult>(await Call("revokepower", user: user.UserName, projects: Target));
+        Assert.Equal(0, (await Catalog()).GetArrayLength());
+        Assert.IsType<OkObjectResult>(await Call("redeem", apiKey: null, code: next));
     }
 
     private static async Task<Manifest?> ReadResponse(string json)

@@ -326,6 +326,8 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 | `setaccess` | 按完整项目路径调整免费状态，`isFree` 传 true 或 false | 管理 `apiKey` |
 | `givepower` | 授予项目权限，`days` 可填 1 到 3650，留空为永久。已有永久授权不会自动缩短 | 管理 `apiKey` |
 | `revokepower` | 撤销用户的显式授权，免费项目仍可访问 | 管理 `apiKey` |
+| `issuecode` | 按项目路径 `targetPath` 生成一次性兑换码，`days` 可指定兑换后的授权天数 | 管理 `apiKey` |
+| `redeem` | 兑换 `code`，已有访问权限时不消耗兑换码 | 有效 Cookie |
 | `releases` | 读取指定项目的当前版本和可用历史版本 | 管理 `apiKey` |
 | `rollback` | 核对 `currentVersion` 后重新发布 `version` 对应的内容 | 管理 `apiKey` |
 | `getmanifest` | 获取清单，响应 `message` 中包含清单 JSON 字符串 | 管理 `apiKey`，或有效会话及项目访问权限 |
