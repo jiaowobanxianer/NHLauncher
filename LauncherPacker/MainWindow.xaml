@@ -84,6 +84,8 @@
                 <TextBox x:Name="UserNameText" ToolTip="输入用户名"/>
                 <TextBlock Text="项目名或完整路径（多个项目用 | 分隔）" Margin="0,10,0,0"/>
                 <TextBox x:Name="ProjectNameText" ToolTip="例如 MyGame/Win 或 MyGame/Win|MyGame/Beta"/>
+                <TextBlock Text="授权天数（留空为永久）"/>
+                <TextBox x:Name="GrantDays" MaxLength="4" ToolTip="可填 1 到 3650，撤销时忽略"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                     <Button Content="授权" Click="GivePower" Width="110"/>
                     <Button Content="撤销授权" Click="RevokePower" Width="110" Margin="10,10,0,0"/>

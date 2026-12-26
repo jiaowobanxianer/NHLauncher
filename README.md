@@ -113,6 +113,8 @@ dotnet tool install --global dotnet-ef --version 8.0.25
 dotnet ef database update --project .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver.csproj --startup-project .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver.csproj
 ```
 
+升级现有服务端时，先备份数据库，再应用 `20261226170146_ProjectGrants` 迁移。新表记录授权开始、到期和撤销时间，旧版永久授权仍可读取。迁移前不要将新版服务接入正式流量。设计时工具从服务端配置或 `ConnectionStrings__DefaultConnection` 环境变量读取连接字符串。
+
 之后启动服务端。统一接口为 `POST /HotUpdate`；Development 环境下启用 `/swagger`。
 
 ### 3. 配置发布工具
@@ -322,7 +324,7 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 | `verify` | 验证会话 | 有效 Cookie |
 | `getprojects` | 获取免费及显式获授权的项目 | 有效 Cookie |
 | `setaccess` | 按完整项目路径调整免费状态，`isFree` 传 true 或 false | 管理 `apiKey` |
-| `givepower` | 为用户添加项目权限 | 管理 `apiKey` |
+| `givepower` | 授予项目权限，`days` 可填 1 到 3650，留空为永久。已有永久授权不会自动缩短 | 管理 `apiKey` |
 | `revokepower` | 撤销用户的显式授权，免费项目仍可访问 | 管理 `apiKey` |
 | `releases` | 读取指定项目的当前版本和可用历史版本 | 管理 `apiKey` |
 | `rollback` | 核对 `currentVersion` 后重新发布 `version` 对应的内容 | 管理 `apiKey` |

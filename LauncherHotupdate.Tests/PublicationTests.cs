@@ -35,8 +35,8 @@ public class PublicationTests : IDisposable
 
     private Task<IActionResult> Call(string cmd, string target = Target, List<IFormFile>? files = null,
         string? free = null, string? apiKey = Key, string? user = null, string? projects = null,
-        string? version = null, string? current = null) =>
-        _api.HandleCommand(cmd, target, files, apiKey, user, null, projects, free, version, current);
+        string? version = null, string? current = null, int? days = null) =>
+        _api.HandleCommand(cmd, target, files, apiKey, user, null, projects, free, version, current, days);
 
     [Fact]
     public async Task FirstPublicationRecognizesActualServerResponse()
@@ -210,6 +210,30 @@ public class PublicationTests : IDisposable
         Assert.Equal(old, await Download("app.bin"));
         Assert.Equal(current, await Download("app.bin", current));
         Assert.IsType<NotFoundObjectResult>(await Call("download", Target + "/app.bin", apiKey: null, version: "20260101-010101"));
+    }
+
+    [Fact]
+    public async Task TrialExpiresForCatalogAndContentAndNeverShortensLegacyAccess()
+    {
+        var project = new Launcher.Shared.Project { ProjectName = "Game", TargetPath = Target };
+        _db.Projects.Add(project);
+        var user = await SignIn();
+        Task<IActionResult> Trial(int days) => Call("givepower", user: user.UserName, projects: Target, days: days);
+        Assert.IsType<BadRequestObjectResult>(await Trial(0));
+        Assert.IsType<OkObjectResult>(await Trial(7));
+        Assert.IsType<OkObjectResult>(await Trial(7));
+        Assert.Equal(1, (await Catalog()).GetArrayLength());
+        var grant = await _db.ProjectGrants.SingleAsync();
+        Assert.Equal(7, (grant.ExpiresUtc!.Value - grant.GrantedUtc!.Value).TotalDays);
+        grant.ExpiresUtc = DateTime.UtcNow.AddSeconds(-1);
+        await _db.SaveChangesAsync();
+        Assert.Equal(0, (await Catalog()).GetArrayLength());
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await Call("getmanifest", apiKey: null)).StatusCode);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await Call("download", Target + "/app.exe", apiKey: null)).StatusCode);
+        user.AccessibleProjectIds.Add(project.Id);
+        await _db.SaveChangesAsync();
+        Assert.IsType<BadRequestObjectResult>(await Trial(2));
+        Assert.Equal(1, (await Catalog()).GetArrayLength());
     }
 
     private static async Task<Manifest?> ReadResponse(string json)

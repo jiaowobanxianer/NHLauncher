@@ -243,6 +243,12 @@ namespace LauncherPacker
                 return;
             }
 
+            var days = GrantDays.Text.Trim();
+            if (grant && days.Length > 0 && (!int.TryParse(days, out var n) || n is < 1 or > 3650))
+            {
+                MessageBox.Show("请输入 1 至 3650 的授权天数，留空表示永久。");
+                return;
+            }
             if (!grant && MessageBox.Show($"确认撤销 {userName} 对 {projectNames} 的授权？免费项目仍可访问。",
                 "撤销授权", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
 
@@ -254,6 +260,7 @@ namespace LauncherPacker
                 { new StringContent(apiKey), "apiKey" }
             };
 
+            if (grant && days.Length > 0) form.Add(new StringContent(days), "days");
             await SendPostRequest(hotUpdateApi, form, grant
                 ? $"已授权 {userName} 访问 {projectNames}" : $"已撤销 {userName} 对 {projectNames} 的授权");
         }

@@ -33,7 +33,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             [FromForm] string? projectNames,
             [FromForm] string? isFree,
             [FromForm] string? version = null,
-            [FromForm] string? currentVersion = null)
+            [FromForm] string? currentVersion = null,
+            [FromForm] int? days = null)
         {
             if (string.IsNullOrWhiteSpace(cmd))
                 return BadRequest("缺少 cmd 参数");
@@ -46,7 +47,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 "verify" => await HandleVerifyAsync(),
                 "getprojects" => await HandleGetProjectsAsync(),
                 "setaccess" => await SetAccessAsync(targetPath, isFree, apiKey),
-                "givepower" => await ChangeAccessAsync(userName, projectNames, apiKey, grant: true),
+                "givepower" => await ChangeAccessAsync(userName, projectNames, apiKey, grant: true, days),
                 "revokepower" => await ChangeAccessAsync(userName, projectNames, apiKey, grant: false),
                 "getmanifest" => await GetProjectManifestAsync(targetPath ?? "", apiKey ?? ""),
                 "upload" => await UploadAsync(targetPath ?? "", files, apiKey, isFree ?? ""),
@@ -112,9 +113,10 @@ namespace LauncherPakcerUploadReceiver.Controllers
             return Ok(new { message = "登录成功", user = userName, expireUtc = expire });
         }
 
-        private async Task<IActionResult> ChangeAccessAsync(string? userName, string? projectNames, string? apiKey, bool grant)
+        private async Task<IActionResult> ChangeAccessAsync(string? userName, string? projectNames, string? apiKey, bool grant, int? days = null)
         {
             if (apiKey != _apiKey) return Unauthorized("无权限操作");
+            if (days is <= 0 or > 3650) return BadRequest("授权天数应为 1 到 3650，留空表示永久。");
             if (string.IsNullOrWhiteSpace(userName) || string.IsNullOrWhiteSpace(projectNames))
                 return BadRequest("用户名或项目名不能为空");
 
@@ -135,14 +137,41 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 if (matches.Length > 1) return BadRequest($"项目 {projectName} 有多个版本，请指定完整路径，例如 {projectName}/Win。");
                 resolved.Add(matches[0]);
             }
-            var ids = user.AccessibleProjectIds.ToHashSet();
-            if (grant) ids.UnionWith(resolved);
-            else ids.ExceptWith(resolved);
-            user.AccessibleProjectIds = ids.OrderBy(id => id).ToList();
+            var now = DateTime.UtcNow;
+            var targets = resolved.ToArray();
+            var active = await ActiveGrants(user.Id, now).Where(x => targets.Contains(x.ProjectId)).ToListAsync();
+            if (!grant)
+            {
+                user.AccessibleProjectIds = user.AccessibleProjectIds.Except(targets).ToList();
+                foreach (var record in active) record.RevokedUtc = now;
+            }
+            else
+            {
+                var permanent = user.AccessibleProjectIds.Concat(active.Where(x => !x.ExpiresUtc.HasValue)
+                    .Select(x => x.ProjectId)).ToHashSet();
+                if (days.HasValue && permanent.Overlaps(targets))
+                    return BadRequest("项目已有永久授权。如需改为限时，请先撤销永久授权。");
+                foreach (var id in targets.Where(id => !permanent.Contains(id)))
+                {
+                    var until = days.HasValue ? now.AddDays(days.Value) : (DateTime?)null;
+                    var previous = active.Where(x => x.ProjectId == id).ToList();
+                    if (until.HasValue && previous.Any(x => x.ExpiresUtc >= until.Value.AddMinutes(-1))) continue;
+                    foreach (var record in previous) record.RevokedUtc = now;
+                    _db.ProjectGrants.Add(new ProjectGrant
+                    {
+                        UserId = user.Id, ProjectId = id, CreatedUtc = now, GrantedUtc = now,
+                        DurationDays = days, ExpiresUtc = until
+                    });
+                }
+            }
             await _db.SaveChangesAsync();
 
-            return Ok(new { granted = grant, userName, project = projectNames });
+            return Ok(new { granted = grant, userName, project = projectNames, days });
         }
+
+        private IQueryable<ProjectGrant> ActiveGrants(int userId, DateTime now)
+            => _db.ProjectGrants.Where(g => g.UserId == userId && g.RevokedUtc == null &&
+                (g.ExpiresUtc == null || g.ExpiresUtc > now));
 
         private async Task<IActionResult> SetAccessAsync(string? targetPath, string? isFree, string? apiKey)
         {
@@ -162,8 +191,9 @@ namespace LauncherPakcerUploadReceiver.Controllers
             if (user == null) return Unauthorized("未登录或登录已过期");
 
             var ids = user.AccessibleProjectIds.ToArray();
+            var active = ActiveGrants(user.Id, DateTime.UtcNow);
             var projects = await _db.Projects
-                .Where(p => p.IsFreeAccess || ids.Contains(p.Id))
+                .Where(p => p.IsFreeAccess || ids.Contains(p.Id) || active.Any(g => g.ProjectId == p.Id))
                 .OrderBy(p => p.Id)
                 .Select(p => new { p.Id, p.ProjectName, p.TargetPath, p.IsFreeAccess })
                 .ToListAsync();
@@ -314,7 +344,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 .Where(p => ancestors.Contains(p.TargetPath.Replace("\\", "/").Trim('/')))
                 .OrderByDescending(p => p.TargetPath.Length)
                 .Select(p => new { p.Id, p.TargetPath, p.IsFreeAccess }).FirstOrDefaultAsync();
-            return project != null && (project.IsFreeAccess || user.AccessibleProjectIds.Contains(project.Id))
+            return project != null && (project.IsFreeAccess || user.AccessibleProjectIds.Contains(project.Id) ||
+                await ActiveGrants(user.Id, DateTime.UtcNow).AnyAsync(g => g.ProjectId == project.Id))
                 ? project.TargetPath.Replace('\\', '/').Trim('/') : null;
         }
 
