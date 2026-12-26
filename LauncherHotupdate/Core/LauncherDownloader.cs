@@ -1,11 +1,10 @@
 ﻿using Newtonsoft.Json;
 using System;
-using System.Collections.Concurrent;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -15,8 +14,17 @@ namespace LauncherHotupdate.Core
     {
         private readonly HttpClient _httpClient;
 
-        private const int BufferSize = 1024 * 1024; // 1MB
-        private readonly CancellationTokenSource _cts = new CancellationTokenSource(); // 全局取消源
+        private const int BufferSize = 64 * 1024;
+        private const int MaxConcurrency = 4;
+        private static readonly CancellationTokenSource ProcessExit = new CancellationTokenSource();
+        private readonly CancellationTokenSource _cts = new CancellationTokenSource();
+        private readonly bool _ownsClient;
+        private bool _disposed;
+
+        static LauncherDownloader()
+        {
+            AppDomain.CurrentDomain.ProcessExit += (_, __) => ProcessExit.Cancel();
+        }
 
         public LauncherDownloader()
         {
@@ -30,24 +38,19 @@ namespace LauncherHotupdate.Core
             {
                 Timeout = TimeSpan.FromHours(2)
             };
-            AppDomain.CurrentDomain.ProcessExit += (sender, e) => CancelDownloads();
+            _ownsClient = true;
         }
+
         public LauncherDownloader(HttpClient httpClient)
         {
-            _httpClient = httpClient;
-            AppDomain.CurrentDomain.ProcessExit += (sender, e) => CancelDownloads();
+            _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         }
-        /// <summary>
-        /// 主动取消所有下载任务
-        /// </summary>
+
         public void CancelDownloads()
         {
-            if (!_cts.IsCancellationRequested)
-            {
-                _cts.Cancel(); // 触发取消信号
-                _cts.Dispose();
-            }
+            if (!_cts.IsCancellationRequested) _cts.Cancel();
         }
+
         #region Manifest 加载
 
         public async Task<Manifest?> LoadRemoteManifestAsync(string api, string projectPath, string apiKey = "")
@@ -137,7 +140,7 @@ namespace LauncherHotupdate.Core
         /// <summary>
         /// 使用 API 流下载（POST）
         /// </summary>
-        public async Task DownloadFilesAsync(
+        public Task DownloadFilesAsync(
             string apiUrl,
             string projectPath,
             string localPath,
@@ -146,31 +149,22 @@ namespace LauncherHotupdate.Core
             Action<string>? callBack = null,
             CancellationToken token = default)
         {
-            var linkedToken = CancellationTokenSource.CreateLinkedTokenSource(token, _cts.Token).Token;
-            await DownloadInternalAsync(
-                files,
-                localPath,
-                progress,
-                callBack,
-                linkedToken,
-                async file =>
+            return DownloadInternalAsync(files, localPath, progress, callBack, token, async (file, ct) =>
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, apiUrl)
                 {
-                    var form = new MultipartFormDataContent
+                    Content = new MultipartFormDataContent
                     {
                         { new StringContent("download"), "cmd" },
                         { new StringContent($"{projectPath}/{file.Path}".Replace("\\", "/")), "targetPath" }
-                    };
-                    return await _httpClient.SendAsync(
-                        new HttpRequestMessage(HttpMethod.Post, apiUrl) { Content = form },
-                        HttpCompletionOption.ResponseHeadersRead,
-                        token);
-                });
+                    }
+                };
+                return await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            });
         }
 
-        /// <summary>
-        /// 使用静态 CDN 下载（GET）
-        /// </summary>
-        public async Task DownloadFilesFromStaticAsync(
+        /// <summary>使用静态 CDN 下载（GET）</summary>
+        public Task DownloadFilesFromStaticAsync(
             string cdnBaseUrl,
             string projectPath,
             string localPath,
@@ -179,135 +173,123 @@ namespace LauncherHotupdate.Core
             Action<string>? callBack = null,
             CancellationToken token = default)
         {
-            var linkedToken = CancellationTokenSource.CreateLinkedTokenSource(token, _cts.Token).Token;
-            await DownloadInternalAsync(
-                files,
-                localPath,
-                progress,
-                callBack,
-                linkedToken,
-                async file =>
-                {
-                    var url = $"{cdnBaseUrl.TrimEnd('/')}/{projectPath.TrimStart('/').TrimEnd('/')}/{file.Path.Replace("\\", "/")}";
-                    return await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
-                });
+            var baseUrl = $"{cdnBaseUrl.TrimEnd('/')}/{projectPath.Trim('/')}/";
+            return DownloadInternalAsync(files, localPath, progress, callBack, token, (file, ct) =>
+                _httpClient.GetAsync(baseUrl + file.Path.Replace('\\', '/'), HttpCompletionOption.ResponseHeadersRead, ct));
         }
+
         private async Task DownloadInternalAsync(
-        List<Manifest.FileEntry>? files,
-        string localPath,
-        IProgress<double>? progress,
-        Action<string>? callBack,
-        CancellationToken token,
-        Func<Manifest.FileEntry, Task<HttpResponseMessage>> getResponseAsync)
+            List<Manifest.FileEntry>? files,
+            string localPath,
+            IProgress<double>? progress,
+            Action<string>? callBack,
+            CancellationToken token,
+            Func<Manifest.FileEntry, CancellationToken, Task<HttpResponseMessage>> getResponseAsync)
         {
+            using var batch = CancellationTokenSource.CreateLinkedTokenSource(token, _cts.Token, ProcessExit.Token);
+            var ct = batch.Token;
+            ct.ThrowIfCancellationRequested();
             if (files == null || files.Count == 0)
             {
+                progress?.Report(100);
                 callBack?.Invoke("c");
                 return;
             }
 
-            Directory.CreateDirectory(localPath);
-
-            long totalSize = files.Sum(f => f.Size);
+            var totalSize = files.Sum(file => file.Size);
+            var progressLock = new object();
             long downloaded = 0;
-            var buffer = new byte[BufferSize];
+            int lastPercent = -1;
+            int nextIndex = -1;
 
-            // ✅ 限制最大并发任务数（比如 4）
-            const int maxConcurrency = 4;
-            using var semaphore = new SemaphoreSlim(maxConcurrency);
-            var activeDownloads = new ConcurrentDictionary<Manifest.FileEntry, long>();
-
-            var tasks = new List<Task>();
-
-            foreach (var file in files)
+            void Advance(long bytes)
             {
-                // 检查取消（避免创建新任务）
-                token.ThrowIfCancellationRequested();
-                await semaphore.WaitAsync(token); // 控制并发
-
-                tasks.Add(Task.Run(async () =>
+                if (progress == null || totalSize == 0) return;
+                lock (progressLock)
                 {
-                    // 检查取消（避免创建新任务）
-                    token.ThrowIfCancellationRequested();
-                    string localFile = Path.Combine(localPath, file.Path);
-                    Directory.CreateDirectory(Path.GetDirectoryName(localFile)!);
-
-                    // 跳过已存在文件
-                    if (ShouldSkipFile(localFile, file))
-                    {
-                        Interlocked.Add(ref downloaded, file.Size);
-                        progress?.Report((double)downloaded / totalSize * 100);
-                        callBack?.Invoke($"s{file.Path}");
-                        semaphore.Release();
-                        return;
-                    }
-
-                    callBack?.Invoke($"d{file.Path}");
-                    var tempFile = localFile + ".tmp";
-                    activeDownloads.TryAdd(file, 0); // 初始化当前任务的临时进度
-                    try
-                    {
-                        using var response = await getResponseAsync(file);
-
-                        if (!response.IsSuccessStatusCode)
-                            throw new Exception($"下载失败 ({response.StatusCode})");
-
-                        await using var stream = await response.Content.ReadAsStreamAsync();
-                        await using var fs = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None, BufferSize, true);
-
-                        int bytesRead;
-                        long current = 0;
-                        var localBuffer = new byte[BufferSize]; // 避免共享 buffer
-
-                        while ((bytesRead = await stream.ReadAsync(localBuffer.AsMemory(0, BufferSize), token)) > 0)
-                        {
-                            await fs.WriteAsync(localBuffer.AsMemory(0, bytesRead), token);
-                            current += bytesRead;
-                            activeDownloads[file] = current;
-                            ReportProgress(progress, downloaded, activeDownloads, totalSize);
-                        }
-
-                        await fs.FlushAsync(token);
-                        await fs.DisposeAsync();
-                        await stream.DisposeAsync();
-                        MoveToTargetFile(tempFile, localFile);
-
-                        activeDownloads.TryRemove(file, out _);
-                        Interlocked.Add(ref downloaded, file.Size);
-                    }
-                    catch (Exception ex)
-                    {
-                        if (File.Exists(tempFile)) File.Delete(tempFile);
-                        activeDownloads.TryRemove(file, out _); // 异常时移除临时进度
-                        Console.WriteLine($"下载 {file.Path} 出错: {ex.Message}");
-                        throw;
-                    }
-                    finally
-                    {
-                        semaphore.Release();
-                    }
-
-                }, token));
+                    downloaded += bytes;
+                    // 所有文件替换成功之后才报告 100%。
+                    int percent = (int)Math.Min(99, downloaded * 100.0 / totalSize);
+                    if (percent <= lastPercent) return;
+                    lastPercent = percent;
+                    progress.Report(percent);
+                }
             }
 
-            await Task.WhenAll(tasks);
+            async Task RunWorkerAsync()
+            {
+                var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+                try
+                {
+                    int index;
+                    while ((index = Interlocked.Increment(ref nextIndex)) < files.Count)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var file = files[index];
+                        var target = Path.Combine(localPath, file.Path);
+                        if (ShouldSkipFile(target, file))
+                        {
+                            Advance(file.Size);
+                            callBack?.Invoke($"s{file.Path}");
+                            continue;
+                        }
 
+                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                        callBack?.Invoke($"d{file.Path}");
+                        using var response = await getResponseAsync(file, ct);
+                        response.EnsureSuccessStatusCode();
+                        await WriteFileAsync(response, target, buffer, Advance, ct);
+                    }
+                }
+                catch
+                {
+                    batch.Cancel();
+                    throw;
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
+            }
+
+            // 本地校验也会同步读取文件，将它放在固定数量的后台任务中。
+            var workers = new Task[Math.Min(MaxConcurrency, files.Count)];
+            for (int i = 0; i < workers.Length; i++)
+                workers[i] = Task.Run(RunWorkerAsync);
+
+            await Task.WhenAll(workers);
+            ct.ThrowIfCancellationRequested();
             progress?.Report(100);
             callBack?.Invoke("c");
         }
 
-        private void ReportProgress(IProgress<double>? progress, long downloaded, ConcurrentDictionary<Manifest.FileEntry, long> activeDownloads, long totalSize)
+        private static async Task WriteFileAsync(HttpResponseMessage response, string target,
+            byte[] buffer, Action<long> advance, CancellationToken token)
         {
-            if (progress == null || totalSize == 0) return;
+            var temp = Path.Combine(Path.GetDirectoryName(target)!, Path.GetRandomFileName() + ".tmp");
+            try
+            {
+                using var stream = await response.Content.ReadAsStreamAsync();
+                await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, true))
+                {
+                    int count;
+                    while ((count = await stream.ReadAsync(buffer.AsMemory(0, BufferSize), token)) > 0)
+                    {
+                        await output.WriteAsync(buffer.AsMemory(0, count), token);
+                        advance(count);
+                    }
+                }
 
-            // 计算所有正在下载的任务的临时进度总和
-            long activeTotal = activeDownloads.Values.Sum();
-            // 总进度 =（已完成 + 下载中）/ 总大小 * 100
-            double totalProgress = (double)(downloaded + activeTotal) / totalSize * 100;
-            // 避免进度超过100%（可能因网络传输误差导致）
-            totalProgress = Math.Min(totalProgress, 100);
-            progress.Report(totalProgress);
+                token.ThrowIfCancellationRequested();
+                MoveToTargetFile(temp, target);
+            }
+            catch
+            {
+                File.Delete(temp);
+                throw;
+            }
         }
+
         #endregion
 
         #region 工具方法
@@ -346,9 +328,11 @@ namespace LauncherHotupdate.Core
         }
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
             CancelDownloads();
-            _httpClient.Dispose();
-            GC.SuppressFinalize(this);
+            _cts.Dispose();
+            if (_ownsClient) _httpClient.Dispose();
         }
 
         #endregion
