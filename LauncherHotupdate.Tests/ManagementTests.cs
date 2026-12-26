@@ -92,4 +92,68 @@ public partial class PublicationTests
         var page = await Act("audit", Key, before: rows[2].GetProperty("Id").GetInt64());
         Assert.Equal(1, JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(page).Value).GetProperty("entries").GetArrayLength());
     }
+
+    [Fact]
+    public async Task CleanupRechecksPreviewAndPreservesSharedRecentAndPinnedFiles()
+    {
+        await SignIn();
+        var root = Path.Combine(_root.FullName, Target);
+        var objects = Path.Combine(root, ".nh-releases", "objects");
+        var versions = Path.Combine(root, ".nh-releases", "versions");
+        var old = DateTime.UtcNow.AddDays(-3);
+        Task<IActionResult> Plan(string? confirmation = null, string key = Key, int keep = 1) =>
+            _api.HandleCommand(confirmation == null ? "previewcleanup" : "cleanup", Target, null, key,
+                null, null, null, null, keep: keep, confirmation: confirmation);
+        async Task<JsonElement> Preview() => JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await Plan()).Value);
+        string Blob(string value) => Path.Combine(objects, Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value))));
+        await Call("upload", files: [Upload("common", "shared")]);
+        string[] ids = ["20260101-000001", "20260102-000001", "20260103-000001", "20260104-000001"];
+        foreach (var id in ids)
+        {
+            await Call("upload", files: [Upload("game", id)]);
+            await Publish(Index(id, ("game", id), ("common", "shared")));
+        }
+        foreach (var item in Directory.GetFiles(objects)) File.SetLastWriteTimeUtc(item, old);
+        foreach (var item in Directory.GetFiles(versions, "*.json")) File.SetLastWriteTimeUtc(item, old);
+        await Call("upload", files: [Upload("next", "staged")]);
+        var other = Path.Combine(objects, "manual.txt");
+        File.WriteAllText(other, "keep");
+        File.SetLastWriteTimeUtc(other, old);
+        Assert.IsType<UnauthorizedObjectResult>(await Plan(key:"wrong"));
+        Assert.IsType<BadRequestObjectResult>(await Plan(keep:0));
+        var plan = await Preview();
+        Assert.Equal(2, plan.GetProperty("Versions").GetArrayLength());
+        Assert.True(File.Exists(Blob(ids[0])));
+        await Call("upload", files: [Upload("restaged", ids[1])]);
+        var stale = plan.GetProperty("Confirmation").GetString();
+        Assert.IsType<BadRequestObjectResult>(await Plan(stale));
+        Assert.True(File.Exists(Blob(ids[0])));
+        plan = await Preview();
+        Assert.Equal(1, plan.GetProperty("Objects").GetInt32());
+        Assert.IsType<OkObjectResult>(await Plan(plan.GetProperty("Confirmation").GetString()));
+        Assert.False(File.Exists(Blob(ids[0])));
+        Assert.True(File.Exists(other));
+        Assert.True(File.Exists(Blob("staged")));
+        Assert.True(File.Exists(Blob(ids[1])));
+        Assert.Equal("shared", await Download("common"));
+        Assert.Equal(ids[3], await Download("game"));
+        Assert.Equal(ids[2], await Download("game", ids[2]));
+        Assert.Equal(0, (await Preview()).GetProperty("Objects").GetInt32());
+    }
+
+    [Fact]
+    public async Task CleanupStopsOnDamagedHistoryAndCannotBeDelegatedToAPublisher()
+    {
+        var api = AsStaff(Staff());
+        Task<IActionResult> Preview(string key) =>
+            api.HandleCommand("previewcleanup", Target, null, key, null, null, null, null, keep: 1);
+        await Call("upload", files: [Upload("app", "data")]);
+        await Publish(Index("20261001-010101", ("app", "data")));
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await Preview("publisher-key")).StatusCode);
+        var path = Path.Combine(_root.FullName, Target, ".nh-releases", "versions", "20260901-010101.json");
+        File.WriteAllText(path, "{");
+        Assert.IsType<BadRequestObjectResult>(await Preview(Key));
+        Assert.True(File.Exists(path));
+    }
 }

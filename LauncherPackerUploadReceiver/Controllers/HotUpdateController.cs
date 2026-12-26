@@ -42,7 +42,9 @@ namespace LauncherPakcerUploadReceiver.Controllers
             [FromForm] bool? required = null,
             [FromForm] int? rollout = null,
             [FromForm] string? activity = null,
-            [FromForm] long? before = null)
+            [FromForm] long? before = null,
+            [FromForm] int? keep = null,
+            [FromForm] string? confirmation = null)
         {
             if (string.IsNullOrWhiteSpace(cmd))
                 return BadRequest("缺少 cmd 参数");
@@ -74,6 +76,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 IActionResult result = cmd switch
                 {
                     "audit" => await AuditPageAsync(before),
+                    "previewcleanup" or "cleanup" => await CleanupAsync(targetPath ?? "", keep, cmd == "cleanup", confirmation),
                     "register" => await HandleRegisterAsync(userName, password),
                     "setaccess" => await SetAccessAsync(targetPath, isFree),
                     "givepower" => await ChangeAccessAsync(userName, projectNames, grant: true, days),
@@ -101,7 +104,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
             finally
             {
                 if (status == 403 || cmd is "register" or "setaccess" or "givepower" or "revokepower" or
-                    "issuecode" or "setlisting" or "upload" or "setminimum" or "rollout" or "rollback")
+                    "issuecode" or "setlisting" or "upload" or "setminimum" or "rollout" or "rollback" or "cleanup")
                 {
                     var detail = cmd switch
                     {
@@ -109,6 +112,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
                         "setaccess" => bool.TryParse(isFree, out var free) ? (free ? "免费" : "需授权") : "",
                         "setminimum" => required == true ? $"最低版本 {currentVersion}" : "解除版本限制",
                         "rollout" => $"{currentVersion} · {rollout}%",
+                        "cleanup" => $"保留最近 {keep} 版",
                         "rollback" => $"{currentVersion} → {version}",
                         "upload" when files?.Any(f => f.FileName.Equals("manifest.json", StringComparison.OrdinalIgnoreCase)) == true
                             => $"发布 {rollout ?? 100}%{(required == true ? " · 强制" : "")}",
@@ -464,7 +468,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             foreach (var file in files.Except(index))
             {
                 await using var stream = file.OpenReadStream();
-                await store.StageAsync(stream, token);
+                try { await store.StageAsync(stream, token); }
+                catch (IOException) { return Conflict("发布目录正忙或无法写入，请稍后重试。"); }
             }
             if (index.Count == 0) return Ok(new { message = "文件已暂存", count = files.Count });
 
@@ -493,6 +498,26 @@ namespace LauncherPakcerUploadReceiver.Controllers
             catch (Newtonsoft.Json.JsonException) { return BadRequest("清单不是有效的 JSON"); }
             catch (InvalidDataException ex) { return BadRequest(ex.Message); }
             catch (IOException) { return Conflict("发布目录正忙或无法写入，请检查后重试。"); }
+        }
+
+        private async Task<IActionResult> CleanupAsync(string targetPath, int? keep, bool apply, string? confirmation)
+        {
+            if (!TryNormalize(ref targetPath) || keep == null || (apply && string.IsNullOrWhiteSpace(confirmation)))
+                return BadRequest("请选择保留数量并预览清理范围。");
+            var store = Store(targetPath);
+            if (!System.IO.File.Exists(store.Current) || !await _db.Projects.AnyAsync(p => p.TargetPath == targetPath))
+                return NotFound("项目尚未发布。");
+            try
+            {
+                var plan = await store.CleanupAsync(keep.Value, apply, confirmation, HttpContext.RequestAborted);
+                return Ok(plan);
+            }
+            catch (InvalidDataException ex) { return BadRequest(ex.Message); }
+            catch (Newtonsoft.Json.JsonException) { return BadRequest("当前或历史版本清单损坏，已取消清理。"); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return Conflict("存储目录正忙或不可写，请重新预览。");
+            }
         }
 
         private async Task<IActionResult> ReleaseHistoryAsync(string targetPath, bool rollback,

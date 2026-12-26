@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 namespace LauncherPackerUploadReceiver.Services;
 
 // 一个项目的内容按摘要存放。只有替换根清单时才切换线上版本。
-internal sealed class ReleaseStore(string root, IMemoryCache? cache)
+internal sealed partial class ReleaseStore(string root, IMemoryCache? cache)
 {
     private readonly string _objects = Path.Combine(root, ".nh-releases", "objects");
     private readonly string _history = Path.Combine(root, ".nh-releases", "versions");
@@ -40,7 +40,7 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
     }
     private string Blob(string hash) => Path.Combine(_objects, hash.ToUpperInvariant());
 
-    public async Task StageAsync(Stream source, CancellationToken token)
+    public async Task StageAsync(Stream source, CancellationToken token, bool publishing = false)
     {
         Directory.CreateDirectory(_objects);
         var temp = Path.Combine(_objects, Path.GetRandomFileName());
@@ -59,9 +59,15 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
                 }
                 hash = Convert.ToHexString(digest.GetHashAndReset());
             }
+            // 写入暂存区和清理共用项目锁。发布时导入旧文件已持有此锁。
+            Directory.CreateDirectory(_history);
+            using var gate = publishing ? null : OpenGate();
             var target = Blob(hash);
             try { File.Move(temp, target); }
-            catch (IOException) when (File.Exists(target) && new FileInfo(target).Length == new FileInfo(temp).Length) { }
+            catch (IOException) when (File.Exists(target) && new FileInfo(target).Length == new FileInfo(temp).Length)
+            {
+                File.SetLastWriteTimeUtc(target, DateTime.UtcNow);
+            }
         }
         finally { File.Delete(temp); }
     }
@@ -154,6 +160,7 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
             return await ResolveAsync(relative, index.Stable, bucket, token);
         }
         if (!index.Files.TryGetValue(relative, out var hash)) return null;
+        if (indexPath == archive) cache?.Set(("active", archive), true, TimeSpan.FromHours(1));
         var blob = Blob(hash);
         return File.Exists(blob) ? blob : Path.Combine(root, relative);
     }
@@ -173,7 +180,7 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
                 if (File.Exists(oldPath))
                 {
                     await using var source = File.OpenRead(oldPath);
-                    await StageAsync(source, token);
+                    await StageAsync(source, token, publishing: true);
                 }
             }
             if (!File.Exists(blob) || new FileInfo(blob).Length != file.Size)
@@ -184,7 +191,7 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
     public async Task<Manifest> EditCurrentAsync(string? expected, Action<Manifest> edit, CancellationToken token)
     {
         Directory.CreateDirectory(_history);
-        using var gate = File.Open(Path.Combine(_history, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        using var gate = OpenGate();
         var current = Parse(await ReadAsync(token));
         if (current.Version != expected) throw new InvalidDataException("当前版本已变化，请刷新后重试。");
         edit(current);
@@ -202,7 +209,7 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
         string? rollbackFrom = null, bool required = false, int rollout = 100)
     {
         Directory.CreateDirectory(_history);
-        using var gate = File.Open(Path.Combine(_history, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        using var gate = OpenGate();
         var old = File.Exists(Current) ? Parse(await ReadAsync(token)) : null;
         if (rollout is < 0 or > 100 || (rollout < 100 && old == null))
             throw new InvalidDataException("首次发布必须全量，灰度比例需为 0 到 100。");
