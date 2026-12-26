@@ -42,7 +42,7 @@ input,textarea{width:100%;font-weight:400;min-width:0}
 #projects button{text-align:left;border-color:transparent;overflow-wrap:anywhere}
 #projects button[aria-current=true]{background:#e3f3f0;color:#035a52;border-color:#a8d8d1}
 #projects small{display:block;font-weight:400}
-#target{overflow-wrap:anywhere}
+#target,#operator{overflow-wrap:anywhere;max-width:100%}
 #period{border:1px solid #cbd7dd;border-radius:7px;padding:6px 9px;color:var(--ink);background:white;font:inherit}
 #metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;background:#f0f7f6;color:#084b46;border-radius:10px;padding:14px;margin:12px 0 6px}
 #metrics strong{display:block;font-size:23px;line-height:1.25;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
@@ -76,7 +76,7 @@ section+section{margin-top:22px;border-top:1px solid #e1e9ec;padding-top:20px}
 <button class="primary">进入管理</button>
 </form>
 <div id="dashboard" hidden>
-<div class="row"><h1>应用分发</h1><button id="reload" class="end">刷新数据</button></div>
+<div class="row"><h1>应用分发</h1><span id="operator" class="badge"></span><button id="reload" class="end">刷新数据</button></div>
 <div id="alert" role="status"></div>
 <div id="stats"></div>
 <div class="layout">
@@ -109,7 +109,7 @@ section+section{margin-top:22px;border-top:1px solid #e1e9ec;padding-top:20px}
 <button id="saveListing">保存资料</button>
 </details>
 </section>
-<section>
+<section id="permissions">
 <h3>授权与兑换</h3>
 <div class="fields">
 <label>账号<input id="user" autocomplete="off" placeholder="生成兑换码时可留空"></label>
@@ -122,7 +122,7 @@ section+section{margin-top:22px;border-top:1px solid #e1e9ec;padding-top:20px}
 <div class="row"><h3>版本历史</h3><span id="current" class="sub end"></span></div>
 <div id="rolloutPanel" hidden>
 <p id="rolloutInfo" class="sub"></p>
-<div class="fields"><label>扩大至百分之<input id="percent" type="number" step="1" max="100" required></label>
+<div id="rolloutEdit" class="fields"><label>扩大至百分之<input id="percent" type="number" step="1" max="100" required></label>
 <button id="promote">扩大范围</button></div>
 </div>
 <div class="row"><span class="sub" id="minimum"></span><button class="end" id="requireUpdate">设为强制</button><button id="clearMinimum">取消限制</button></div>
@@ -270,13 +270,24 @@ async function choose(item) {
             await choose(project)
             notify('已恢复，新版本为 '+reply.currentVersion)
         })
-        row.append(btn)
+        if(canPublish())row.append(btn)
         $('versions').append(row)
     }
     await loadMetrics()
 }
+function canPublish(){return ['Owner','Publisher'].includes(state.admin.role)}
+function showRole(){
+    const {name,role}=state.admin
+    const labels={Owner:'全权管理员',Publisher:'版本发布',Operations:'运营管理',Viewer:'只读'}
+    $('operator').textContent=name+' · '+labels[role]
+    const operate=role==='Operations'||role==='Owner'
+    for (const id of ['toggle','permissions','saveListing'])$(id).hidden=!operate
+    for(const input of $('listing').querySelectorAll('input,textarea'))input.readOnly=!operate
+    for(const id of ['requireUpdate','clearMinimum','rolloutEdit'])$(id).hidden=!canPublish()
+}
 async function refresh(){
     state=await api('overview')
+    showRole()
     $('login').hidden=true
     $('dashboard').hidden=$('lock').hidden=false
     renderStats()
