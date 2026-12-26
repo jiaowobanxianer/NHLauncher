@@ -112,7 +112,7 @@ namespace LauncherHotupdate.Core
                         _settings.LocalPath, diff, progress, ReportFile, token);
                 else
                     await _downloader.DownloadFilesAsync(_settings.API, _settings.RemotePath,
-                        _settings.LocalPath, diff, progress, ReportFile, token);
+                        _settings.LocalPath, diff, progress, ReportFile, token, remote.Version);
             }
 
             token.ThrowIfCancellationRequested();

@@ -152,7 +152,8 @@ namespace LauncherHotupdate.Core
             List<Manifest.FileEntry>? files,
             IProgress<double>? progress = null,
             Action<string>? callBack = null,
-            CancellationToken token = default)
+            CancellationToken token = default,
+            string? version = null)
         {
             return DownloadInternalAsync(files, localPath, progress, callBack, token, async (file, ct) =>
             {
@@ -161,6 +162,7 @@ namespace LauncherHotupdate.Core
                     Content = new MultipartFormDataContent
                     {
                         { new StringContent("download"), "cmd" },
+                        { new StringContent(version ?? ""), "version" },
                         { new StringContent($"{projectPath}/{file.Path}".Replace("\\", "/")), "targetPath" }
                     }
                 };

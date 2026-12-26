@@ -62,14 +62,42 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
         return await reader.ReadToEndAsync(token);
     }
 
-    public async Task<string?> ResolveAsync(string relative, CancellationToken token)
+    private static bool IsVersion(string? value) => DateTime.TryParseExact(value, "yyyyMMdd-HHmmss",
+        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _);
+
+    public string[] ArchivedVersions() => !Directory.Exists(_history) ? [] :
+        Directory.EnumerateFiles(_history, "*.json").Select(path => Path.GetFileNameWithoutExtension(path))
+            .Where(IsVersion).OrderDescending(StringComparer.Ordinal).ToArray();
+
+    public async Task<string> RollbackAsync(string? version, string? expected, CancellationToken token)
+    {
+        if (!IsVersion(version) || !IsVersion(expected)) throw new InvalidDataException("请选择历史版本。");
+        var history = Path.Combine(_history, version + ".json");
+        if (!File.Exists(history)) throw new InvalidDataException("历史版本不存在。");
+        var saved = Parse(await File.ReadAllTextAsync(history, token));
+        if (saved.Version != version) throw new InvalidDataException("历史清单与版本不符。");
+        await PublishAsync(saved, () => Task.CompletedTask, token, expected);
+        return saved.Version;
+    }
+
+    public async Task<string?> ResolveAsync(string relative, string? version, CancellationToken token)
     {
         if (!File.Exists(Current)) return null;
-        var info = new FileInfo(Current);
-        var key = (Current, info.LastWriteTimeUtc, info.Length);
+        if (version != null && !IsVersion(version)) return null;
+        var archive = Path.Combine(_history, version + ".json");
+        var indexPath = version != null && File.Exists(archive) ? archive : Current;
+        var info = new FileInfo(indexPath);
+        var key = (indexPath, version, info.LastWriteTimeUtc, info.Length);
         if (cache == null || !cache.TryGetValue(key, out Dictionary<string, string>? index) || index == null)
         {
-            var manifest = Parse(await ReadAsync(token));
+            var manifest = Parse(indexPath == Current ? await ReadAsync(token) : await File.ReadAllTextAsync(indexPath, token));
+            if (version != null && version != manifest.Version)
+            {
+                // 读取清单期间恰好发生切换，旧版已移入历史记录。
+                if (!File.Exists(archive)) return null;
+                manifest = Parse(await File.ReadAllTextAsync(archive, token));
+                if (version != manifest.Version) return null;
+            }
             index = manifest.Files.ToDictionary(f => f.Path, f => f.Hash, StringComparer.OrdinalIgnoreCase);
             cache?.Set(key, index, TimeSpan.FromMinutes(2));
         }
@@ -101,14 +129,21 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
         }
     }
 
-    public async Task PublishAsync(Manifest manifest, Func<Task> register, CancellationToken token)
+    public async Task PublishAsync(Manifest manifest, Func<Task> register, CancellationToken token, string? rollbackFrom = null)
     {
         Directory.CreateDirectory(_history);
         using var gate = File.Open(Path.Combine(_history, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var old = File.Exists(Current) ? Parse(await ReadAsync(token)) : null;
+        if (rollbackFrom != null)
+        {
+            if (old?.Version != rollbackFrom) throw new InvalidDataException("当前版本已变化，请重新加载版本列表。");
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            var previous = DateTime.ParseExact(rollbackFrom, "yyyyMMdd-HHmmss", culture);
+            manifest.Version = previous.AddSeconds(1).ToString("yyyyMMdd-HHmmss", culture);
+        }
         if (old != null && string.CompareOrdinal(manifest.Version, old.Version) <= 0)
             throw new InvalidDataException("新版本必须晚于当前线上版本，请重新生成清单。");
-        await VerifyAsync(manifest, old, token);
+        await VerifyAsync(manifest, rollbackFrom == null ? old : manifest, token);
         var json = JsonConvert.SerializeObject(manifest);
         var next = Path.Combine(_history, Path.GetRandomFileName());
         try

@@ -31,7 +31,9 @@ namespace LauncherPakcerUploadReceiver.Controllers
             [FromForm] string? userName,
             [FromForm] string? password,
             [FromForm] string? projectNames,
-            [FromForm] string? isFree)
+            [FromForm] string? isFree,
+            [FromForm] string? version = null,
+            [FromForm] string? currentVersion = null)
         {
             if (string.IsNullOrWhiteSpace(cmd))
                 return BadRequest("缺少 cmd 参数");
@@ -48,7 +50,9 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 "revokepower" => await ChangeAccessAsync(userName, projectNames, apiKey, grant: false),
                 "getmanifest" => await GetProjectManifestAsync(targetPath ?? "", apiKey ?? ""),
                 "upload" => await UploadAsync(targetPath ?? "", files, apiKey, isFree ?? ""),
-                "download" => await DownloadAsync(targetPath ?? ""),
+                "download" => await DownloadAsync(targetPath ?? "", version),
+                "releases" => await ReleaseHistoryAsync(targetPath ?? "", apiKey, false, null, null),
+                "rollback" => await ReleaseHistoryAsync(targetPath ?? "", apiKey, true, version, currentVersion),
                 _ => BadRequest($"未知命令: {cmd}")
             };
         }
@@ -268,7 +272,27 @@ namespace LauncherPakcerUploadReceiver.Controllers
             catch (IOException) { return Conflict("发布目录正忙或无法写入，请检查后重试。"); }
         }
 
-        private async Task<IActionResult> DownloadAsync(string targetPath)
+        private async Task<IActionResult> ReleaseHistoryAsync(string targetPath, string? apiKey, bool rollback,
+            string? version, string? currentVersion)
+        {
+            if (apiKey != _apiKey) return Unauthorized("无权限");
+            if (!TryNormalize(ref targetPath)) return BadRequest("项目路径无效");
+            var store = Store(targetPath);
+            if (!System.IO.File.Exists(store.Current)) return NotFound("项目尚未发布");
+            var token = HttpContext.RequestAborted;
+            try
+            {
+                if (rollback)
+                    return Ok(new { currentVersion = await store.RollbackAsync(version, currentVersion, token) });
+                var current = LauncherPackerUploadReceiver.Services.ReleaseStore.Parse(await store.ReadAsync(token));
+                return Ok(new { currentVersion = current.Version, versions = store.ArchivedVersions() });
+            }
+            catch (Newtonsoft.Json.JsonException) { return BadRequest("历史清单格式无效"); }
+            catch (InvalidDataException ex) { return BadRequest(ex.Message); }
+            catch (IOException) { return Conflict("版本目录正忙或无法读取，请重试。"); }
+        }
+
+        private async Task<IActionResult> DownloadAsync(string targetPath, string? version)
         {
             var user = await GetUserFromTokenAsync();
             if (user == null) return Unauthorized("未登录或登录已过期");
@@ -276,7 +300,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
             var project = await AccessibleProjectAsync(user, targetPath);
             if (project == null || project.Length >= targetPath.Length) return StatusCode(403, "无权访问该项目");
             var relative = targetPath[(project.Length + 1)..];
-            var path = await Store(project).ResolveAsync(relative, HttpContext.RequestAborted);
+            var path = await Store(project).ResolveAsync(relative, version, HttpContext.RequestAborted);
             if (path == null || !System.IO.File.Exists(path)) return NotFound("文件不存在");
             return File(System.IO.File.OpenRead(path), "application/octet-stream", Path.GetFileName(relative));
         }

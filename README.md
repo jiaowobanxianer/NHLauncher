@@ -144,6 +144,8 @@ dotnet ef database update --project .\LauncherPackerUploadReceiver\LauncherPacke
 
 登录后，应用列表同时显示免费项目和当前账号已获授权的项目。下载仍需登录。只调整免费标记时，在发布工具中点击上传即可同步访问设置，无需重新上传应用文件。此功能需要先升级服务端。
 
+在发布工具中选择项目并打开“版本历史”，可查看当前版本并选择需要恢复的版本。恢复操作会将旧内容重新发布为递增的新版本，不修改当前访问权限。若列表加载后已有新版本上线，请重新打开菜单确认。API 下载会固定到开始下载时的清单版本，CDN 需独立同步。
+
 ### 5. 配置并启动客户端
 
 在 **NHLauncher.Desktop 可执行文件所在目录**创建 `launcher_endpoint.txt`，内容为单行 API 地址：
@@ -322,6 +324,8 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 | `setaccess` | 按完整项目路径调整免费状态，`isFree` 传 true 或 false | 管理 `apiKey` |
 | `givepower` | 为用户添加项目权限 | 管理 `apiKey` |
 | `revokepower` | 撤销用户的显式授权，免费项目仍可访问 | 管理 `apiKey` |
+| `releases` | 读取指定项目的当前版本和可用历史版本 | 管理 `apiKey` |
+| `rollback` | 核对 `currentVersion` 后重新发布 `version` 对应的内容 | 管理 `apiKey` |
 | `getmanifest` | 获取清单，响应 `message` 中包含清单 JSON 字符串 | 管理 `apiKey`，或有效会话及项目访问权限 |
 | `upload` | 暂存文件，最后提交清单时登记项目并切换版本 | 管理 `apiKey` |
 | `download` | 下载项目文件 | 有效会话及项目访问权限 |

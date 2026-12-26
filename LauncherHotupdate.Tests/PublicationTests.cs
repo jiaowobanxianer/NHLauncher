@@ -34,8 +34,9 @@ public class PublicationTests : IDisposable
     }
 
     private Task<IActionResult> Call(string cmd, string target = Target, List<IFormFile>? files = null,
-        string? free = null, string? apiKey = Key, string? user = null, string? projects = null) =>
-        _api.HandleCommand(cmd, target, files, apiKey, user, null, projects, free);
+        string? free = null, string? apiKey = Key, string? user = null, string? projects = null,
+        string? version = null, string? current = null) =>
+        _api.HandleCommand(cmd, target, files, apiKey, user, null, projects, free, version, current);
 
     [Fact]
     public async Task FirstPublicationRecognizesActualServerResponse()
@@ -139,9 +140,9 @@ public class PublicationTests : IDisposable
 
     private Task<IActionResult> Publish(string json) => Call("upload", files: [Upload("manifest.json", json)]);
 
-    private async Task<string> Download(string name)
+    private async Task<string> Download(string name, string? version = null)
     {
-        var file = Assert.IsType<FileStreamResult>(await Call("download", Target + "/" + name, apiKey: null));
+        var file = Assert.IsType<FileStreamResult>(await Call("download", Target + "/" + name, apiKey: null, version: version));
         using var reader = new StreamReader(file.FileStream);
         return await reader.ReadToEndAsync();
     }
@@ -185,6 +186,30 @@ public class PublicationTests : IDisposable
         File.WriteAllText(Path.Combine(folder, "a.dat"), "later");
         Assert.Equal("legacy", await Download("a.dat"));
         Assert.Equal("second", await Download("b.dat"));
+    }
+
+    [Fact]
+    public async Task RollbackRepublishesOldContentAsNewVersionWithoutDisruptingDownloads()
+    {
+        await SignIn();
+        const string old = "20260601-140000", current = "20260601-140001";
+        foreach (var version in new[] { old, current })
+        {
+            await Call("upload", files: [Upload("app.bin", version)]);
+            Assert.IsType<OkObjectResult>(await Publish(Index(version, ("app.bin", version))));
+        }
+        var history = Assert.IsType<OkObjectResult>(await Call("releases"));
+        Assert.Equal(old, JsonSerializer.SerializeToElement(history.Value).GetProperty("versions")[0].GetString());
+        Assert.Equal(old, await Download("app.bin", old));
+        Assert.Equal(current, await Download("app.bin"));
+        Assert.IsType<UnauthorizedObjectResult>(await Call("rollback", apiKey: null, version: old, current: current));
+        Assert.IsType<BadRequestObjectResult>(await Call("rollback", version: old, current: old));
+        Assert.IsType<OkObjectResult>(await Call("rollback", version: old, current: current));
+        var now = Assert.IsType<OkObjectResult>(await Call("releases"));
+        Assert.Equal("20260601-140002", JsonSerializer.SerializeToElement(now.Value).GetProperty("currentVersion").GetString());
+        Assert.Equal(old, await Download("app.bin"));
+        Assert.Equal(current, await Download("app.bin", current));
+        Assert.IsType<NotFoundObjectResult>(await Call("download", Target + "/app.bin", apiKey: null, version: "20260101-010101"));
     }
 
     private static async Task<Manifest?> ReadResponse(string json)

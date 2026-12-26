@@ -311,6 +311,68 @@ namespace LauncherPacker
 
         #region Manifest & Upload
 
+        private sealed record ReleaseHistory(string CurrentVersion, string[] Versions);
+        private int _historyRequest;
+
+        private async void LoadVersions(object sender, RoutedEventArgs e)
+        {
+            if (e.OriginalSource != VersionMenu) return;
+            var request = ++_historyRequest;
+            void Status(string label)
+            {
+                VersionMenu.Items.Clear();
+                VersionMenu.Items.Add(new System.Windows.Controls.MenuItem { Header = label, IsEnabled = false });
+            }
+            var path = CurrentProject.ProjectRemoteUrl;
+            if (string.IsNullOrWhiteSpace(path)) { Status("请先选择项目并填写远程路径"); return; }
+            Status("正在读取版本…");
+            try
+            {
+                GetConfig(out var api, out var key);
+                using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["cmd"] = "releases", ["apiKey"] = key, ["targetPath"] = path
+                });
+                using var response = await httpClient.PostAsync(api, form);
+                var json = await response.Content.ReadAsStringAsync();
+                if (request != _historyRequest) return;
+                if (!response.IsSuccessStatusCode) { Status("未能获取版本列表，请检查项目和服务端版本"); return; }
+                var history = JsonConvert.DeserializeObject<ReleaseHistory>(json);
+                if (history?.Versions == null) { Status("版本记录无效"); return; }
+                Status($"当前版本  {history.CurrentVersion}");
+                foreach (var version in history.Versions)
+                {
+                    var item = new System.Windows.Controls.MenuItem { Header = $"恢复到  {version}" };
+                    item.Click += async (_, _) => await RollbackAsync(api, key, path, history.CurrentVersion, version);
+                    VersionMenu.Items.Add(item);
+                }
+            }
+            catch (Exception) { if (request == _historyRequest) Status("读取版本失败，请重新打开菜单"); }
+        }
+
+        private async Task RollbackAsync(string api, string key, string path, string current, string version)
+        {
+            if (!UploadButton.IsEnabled || CurrentProject.ProjectRemoteUrl != path) return;
+            if (MessageBox.Show($"将 {path} 从 {current} 恢复到 {version} 的内容？客户端下次检查时将收到新版本。",
+                "恢复历史版本", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            UploadButton.IsEnabled = GenerateManifest.IsEnabled = VersionMenu.IsEnabled = false;
+            try
+            {
+                using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["cmd"] = "rollback", ["apiKey"] = key, ["targetPath"] = path,
+                    ["version"] = version, ["currentVersion"] = current
+                });
+                using var result = await httpClient.PostAsync(api, form);
+                var reply = await result.Content.ReadAsStringAsync();
+                if (!result.IsSuccessStatusCode) { MessageBox.Show($"恢复失败，{reply}"); return; }
+                var published = JsonConvert.DeserializeObject<ReleaseHistory>(reply);
+                MessageBox.Show($"已恢复 {path}，新版本为 {published?.CurrentVersion}。");
+            }
+            catch (Exception ex) { ShowError("恢复历史版本失败", ex); }
+            finally { UploadButton.IsEnabled = GenerateManifest.IsEnabled = VersionMenu.IsEnabled = true; }
+        }
+
         private async void GenerateManifestButton_Click(object sender, RoutedEventArgs e)
         {
             if (!GenerateManifest.IsEnabled) return;

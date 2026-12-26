@@ -23,6 +23,9 @@
                 <MenuItem Header="赋权" Click="Change2Power"/>
                 <MenuItem Header="注册" Click="Change2Register"/>
             </MenuItem>
+            <MenuItem Header="版本历史" x:Name="VersionMenu" SubmenuOpened="LoadVersions">
+                <MenuItem Header="正在读取版本…" IsEnabled="False"/>
+            </MenuItem>
         </Menu>
 
         <Grid Grid.Row="1">
