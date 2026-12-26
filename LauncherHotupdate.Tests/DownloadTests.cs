@@ -346,6 +346,93 @@ public class DownloadTests : IDisposable
     }
 
     [Fact]
+    public void UninstallRemovesOnlyUnchangedFilesAndLeavesUserFiles()
+    {
+        var settings = TestProject();
+        var folder = Directory.CreateDirectory(settings.LocalPath);
+        try
+        {
+            var exe = Path.Combine(folder.FullName, settings.AppName);
+            var custom = Path.Combine(folder.FullName, "options.ini");
+            var save = Path.Combine(folder.FullName, "player.save");
+            File.WriteAllText(exe, "app");
+            File.WriteAllText(custom, "old");
+            ManifestGenerator.GenerateManifest(folder.FullName, settings.ManifestFile);
+            File.WriteAllText(custom, "new");
+            File.WriteAllText(save, "save");
+            using var updater = new LauncherUpdater(settings);
+            Assert.Equal(1, updater.Uninstall());
+            Assert.False(File.Exists(exe));
+            Assert.False(File.Exists(settings.ManifestFile));
+            Assert.False(settings.InstallationPending);
+            Assert.Equal("new", File.ReadAllText(custom));
+            Assert.Equal("save", File.ReadAllText(save));
+            Assert.Throws<InvalidDataException>(() => updater.Uninstall());
+            Assert.Equal("save", File.ReadAllText(save));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public void UninstallRequiresValidManifestAndDoesNotLaunchAModifiedExecutable()
+    {
+        var settings = TestProject();
+        var folder = Directory.CreateDirectory(settings.LocalPath);
+        try
+        {
+            var exe = Path.Combine(folder.FullName, settings.AppName);
+            File.WriteAllText(exe, "app");
+            File.WriteAllText(settings.ManifestFile, "{");
+            using var updater = new LauncherUpdater(settings);
+            Assert.Throws<InvalidDataException>(() => updater.Uninstall());
+            Assert.False(settings.InstallationPending);
+            Assert.Equal("app", File.ReadAllText(exe));
+            ManifestGenerator.GenerateManifest(folder.FullName, settings.ManifestFile);
+            File.WriteAllText(exe, "mod");
+            Assert.Equal(0, updater.Uninstall());
+            Assert.True(settings.InstallationPending);
+            Assert.Equal("mod", File.ReadAllText(exe));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public void FailedUninstallRetainsManifestAndCanBeRetried()
+    {
+        var settings = TestProject();
+        var folder = Directory.CreateDirectory(settings.LocalPath);
+        try
+        {
+            var path = Path.Combine(folder.FullName, "busy.dll");
+            File.WriteAllText(path, "locked");
+            ManifestGenerator.GenerateManifest(folder.FullName, settings.ManifestFile);
+            using var updater = new LauncherUpdater(settings);
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.ThrowsAny<IOException>(() => updater.Uninstall());
+            Assert.True(settings.InstallationPending);
+            Assert.True(File.Exists(settings.ManifestFile));
+            Assert.Equal(1, updater.Uninstall());
+            Assert.False(settings.InstallationPending);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("Game", "game/", true)]
+    [InlineData("Game", "Game/Win", true)]
+    [InlineData(@"Game\Win", "game", true)]
+    [InlineData("Game", "Game2", false)]
+    [InlineData("Game/Win", "Game/Beta", false)]
+    public void InstallationFoldersCheckDirectoryBoundaries(string left, string right, bool overlap)
+    {
+        var a = TestProject();
+        var b = TestProject();
+        a.RemotePath = left;
+        b.RemotePath = right;
+        Assert.Equal(overlap, a.SharesInstallationFolderWith(b));
+    }
+
+    [Fact]
     public async Task InterruptedInstallRechecksAllFilesEvenIfVersionIsCurrent()
     {
         var settings = TestProject();

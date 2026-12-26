@@ -68,6 +68,15 @@ namespace LauncherHotupdate.Core
             return true;
         }
 
+        public bool SharesInstallationFolderWith(LauncherSetting other)
+        {
+            if (!TryGetLocalPath(out var first) || !other.TryGetLocalPath(out var second)) return false;
+            var left = Path.GetFullPath(first) + Path.DirectorySeparatorChar;
+            var right = Path.GetFullPath(second) + Path.DirectorySeparatorChar;
+            return left.StartsWith(right, StringComparison.OrdinalIgnoreCase) ||
+                   right.StartsWith(left, StringComparison.OrdinalIgnoreCase);
+        }
+
         internal static bool IsRelativePath(string path)
             => !string.IsNullOrWhiteSpace(path) && !path.Contains(':') &&
                path.Split('/').All(part => !string.IsNullOrWhiteSpace(part) && part.TrimEnd(' ', '.').Length > 0);

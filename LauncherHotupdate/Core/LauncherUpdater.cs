@@ -126,8 +126,33 @@ namespace LauncherHotupdate.Core
             callBack?.Invoke("c");
         }
 
-        private void RemoveObsoleteFiles(Manifest local, Manifest remote, CancellationToken token)
+        public int Uninstall()
         {
+            var path = _settings.ManifestFile;
+            if (!File.Exists(path) || IsLinked(path))
+                throw new InvalidDataException("找不到独立的安装清单，已保留全部文件。");
+            var local = LoadInstalledManifest(path)
+                ?? throw new InvalidDataException("安装清单无效，已保留全部文件。");
+
+            // 中途遇到文件占用或退出时，保留清单供重试，禁止启动不完整的安装。
+            var marker = Path.Combine(_settings.LocalPath, LauncherSetting.PendingName);
+            if (!File.Exists(marker))
+            {
+                using var pending = new FileStream(marker, FileMode.CreateNew, FileAccess.Write);
+            }
+            else if (IsLinked(marker))
+                throw new InvalidDataException("安装状态文件指向其他位置，已取消卸载。");
+
+            var removed = RemoveObsoleteFiles(local, new Manifest(), CancellationToken.None);
+            File.Delete(path);
+            // 用户修改过的主程序会保留，下次启动前必须重新完成安装。
+            if (!File.Exists(Path.Combine(_settings.LocalPath, _settings.AppName))) File.Delete(marker);
+            return removed;
+        }
+
+        private int RemoveObsoleteFiles(Manifest local, Manifest remote, CancellationToken token)
+        {
+            var removed = 0;
             var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var file in remote.Files) keep.Add(file.Path.Replace('\\', '/'));
             foreach (var file in local.Files)
@@ -142,7 +167,9 @@ namespace LauncherHotupdate.Core
                     continue;
                 token.ThrowIfCancellationRequested();
                 File.Delete(path);
+                removed++;
             }
+            return removed;
         }
 
         private static bool IsLinked(string path)
