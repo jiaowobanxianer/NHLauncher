@@ -223,6 +223,12 @@ namespace LauncherPacker
         #region 用户操作 (注册/授权)
 
         private async void GivePower(object sender, RoutedEventArgs e)
+            => await ChangeAccessAsync(true);
+
+        private async void RevokePower(object sender, RoutedEventArgs e)
+            => await ChangeAccessAsync(false);
+
+        private async Task ChangeAccessAsync(bool grant)
         {
             string hotUpdateApi, apiKey;
             GetConfig(out hotUpdateApi, out apiKey);
@@ -236,15 +242,19 @@ namespace LauncherPacker
                 return;
             }
 
-            var form = new MultipartFormDataContent
+            if (!grant && MessageBox.Show($"确认撤销 {userName} 对 {projectNames} 的授权？免费项目仍可访问。",
+                "撤销授权", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+
+            using var form = new MultipartFormDataContent
             {
-                { new StringContent("givepower"), "cmd" },
+                { new StringContent(grant ? "givepower" : "revokepower"), "cmd" },
                 { new StringContent(userName), "userName" },
                 { new StringContent(projectNames), "projectNames" },
                 { new StringContent(apiKey), "apiKey" }
             };
 
-            await SendPostRequest(hotUpdateApi, form, $"成功给用户 {userName} 添加项目 {projectNames}");
+            await SendPostRequest(hotUpdateApi, form, grant
+                ? $"已授权 {userName} 访问 {projectNames}" : $"已撤销 {userName} 对 {projectNames} 的授权");
         }
 
         private async void RegisterCommand(object sender, RoutedEventArgs e)

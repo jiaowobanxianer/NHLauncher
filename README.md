@@ -138,7 +138,7 @@ dotnet ef database update --project .\LauncherPackerUploadReceiver\LauncherPacke
 3. 将远程路径设为 `MyGame/Win`。这里是**相对目录，不是 URL**。
 4. 根据需要设置免费访问标记，生成 Manifest，再执行上传。发布工具会先检查差异文件是否存在、大小是否与清单一致，再依次上传文件，最后上传清单。生成清单后若修改了内容，请重新生成，即使文件大小未变也一样。
 5. 使用工具中的注册功能创建用户。
-6. 为该用户授予 `MyGame` 项目权限；多个项目名称使用 `|` 分隔。
+6. 在授权面板为该用户授予或撤销项目权限。项目名唯一时可填 `MyGame`，多个渠道同名时填写完整路径，例如 `MyGame/Win`。批量操作使用 `|` 分隔，任一项不明确时整批取消。
 
 服务端根据远程路径的首段生成项目名称。因此，示例中的项目名称是 `MyGame`，远程路径是 `MyGame/Win`。
 
@@ -318,6 +318,7 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 | `getprojects` | 获取免费及显式获授权的项目 | 有效 Cookie |
 | `setaccess` | 按完整项目路径调整免费状态，`isFree` 传 true 或 false | 管理 `apiKey` |
 | `givepower` | 为用户添加项目权限 | 管理 `apiKey` |
+| `revokepower` | 撤销用户的显式授权，免费项目仍可访问 | 管理 `apiKey` |
 | `getmanifest` | 获取清单，响应 `message` 中包含清单 JSON 字符串 | 管理 `apiKey`，或有效会话及项目访问权限 |
 | `upload` | 上传文件并登记项目 | 管理 `apiKey` |
 | `download` | 下载项目文件 | 有效会话及项目访问权限 |

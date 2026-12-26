@@ -42,7 +42,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 "verify" => await HandleVerifyAsync(),
                 "getprojects" => await HandleGetProjectsAsync(),
                 "setaccess" => await SetAccessAsync(targetPath, isFree, apiKey),
-                "givepower" => await HandleGivePowerAsync(userName, projectNames, apiKey),
+                "givepower" => await ChangeAccessAsync(userName, projectNames, apiKey, grant: true),
+                "revokepower" => await ChangeAccessAsync(userName, projectNames, apiKey, grant: false),
                 "getmanifest" => await GetProjectManifestAsync(targetPath ?? "", apiKey ?? ""),
                 "upload" => await UploadAsync(targetPath ?? "", files, apiKey, isFree ?? ""),
                 "download" => await DownloadAsync(targetPath ?? ""),
@@ -105,7 +106,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
             return Ok(new { message = "登录成功", user = userName, expireUtc = expire });
         }
 
-        private async Task<IActionResult> HandleGivePowerAsync(string? userName, string? projectNames, string? apiKey)
+        private async Task<IActionResult> ChangeAccessAsync(string? userName, string? projectNames, string? apiKey, bool grant)
         {
             if (apiKey != _apiKey) return Unauthorized("无权限操作");
             if (string.IsNullOrWhiteSpace(userName) || string.IsNullOrWhiteSpace(projectNames))
@@ -116,20 +117,25 @@ namespace LauncherPakcerUploadReceiver.Controllers
 
             var projects = projectNames.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-            foreach (var projectName in projects)
+            if (projects.Length == 0) return BadRequest("请选择项目");
+            var resolved = new HashSet<int>();
+            foreach (var projectName in projects.Distinct())
             {
-                var project = await _db.Projects.FirstOrDefaultAsync(p => p.ProjectName == projectName);
-                if (project == null) return NotFound($"找不到项目 {projectName}");
-
-                user.AccessibleProjectIds ??= new List<int>();
-                if (!user.AccessibleProjectIds.Contains(project.Id))
-                    user.AccessibleProjectIds.Add(project.Id);
+                var path = projectName.Replace('\\', '/').TrimEnd('/');
+                var matches = await _db.Projects.Where(p => path.Contains("/")
+                    ? p.TargetPath.Replace("\\", "/") == path : p.ProjectName == projectName)
+                    .Select(p => p.Id).Take(2).ToArrayAsync();
+                if (matches.Length == 0) return NotFound($"找不到项目 {projectName}");
+                if (matches.Length > 1) return BadRequest($"项目 {projectName} 有多个版本，请指定完整路径，例如 {projectName}/Win。");
+                resolved.Add(matches[0]);
             }
-
-            _db.Users.Update(user);
+            var ids = user.AccessibleProjectIds.ToHashSet();
+            if (grant) ids.UnionWith(resolved);
+            else ids.ExceptWith(resolved);
+            user.AccessibleProjectIds = ids.OrderBy(id => id).ToList();
             await _db.SaveChangesAsync();
 
-            return Ok(new { message = $"成功给用户 {userName} 添加项目权限", project = projectNames });
+            return Ok(new { granted = grant, userName, project = projectNames });
         }
 
         private async Task<IActionResult> SetAccessAsync(string? targetPath, string? isFree, string? apiKey)
@@ -202,7 +208,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
             {
                 var user = await GetUserFromTokenAsync();
                 if (user == null) return Unauthorized("未登录或登录已过期");
-                if (!(await IsUserAuthorizedForPathAsync(user, targetPath))) return Forbid("无权访问该项目");
+                if (!await IsUserAuthorizedForPathAsync(user, targetPath)) return StatusCode(403, "无权访问该项目");
             }
 
             if (targetPath.Contains("..")) return BadRequest("非法路径");
@@ -263,7 +269,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
         {
             var user = await GetUserFromTokenAsync();
             if (user == null) return Unauthorized("未登录或登录已过期");
-            if (!await IsUserAuthorizedForPathAsync(user, targetPath)) return Forbid("无权访问该项目");
+            if (!await IsUserAuthorizedForPathAsync(user, targetPath)) return StatusCode(403, "无权访问该项目");
 
             if (string.IsNullOrWhiteSpace(targetPath) || targetPath.Contains("..")) return BadRequest("非法路径");
 
@@ -285,36 +291,16 @@ namespace LauncherPakcerUploadReceiver.Controllers
 
         private async Task<bool> IsUserAuthorizedForPathAsync(UserAccount user, string targetPath)
         {
-            targetPath = targetPath
-                .Replace('/', Path.DirectorySeparatorChar)
-                .Replace('\\', Path.DirectorySeparatorChar)
-                .TrimStart(Path.DirectorySeparatorChar);
-
-            // 免费项目任何人都能访问
-            var freeProjects = await _db.Projects
-                .Where(p => p.IsFreeAccess)
-                .ToListAsync();
-
-            if (freeProjects.Any(p => targetPath.StartsWith(
-                    p.TargetPath.Replace('/', Path.DirectorySeparatorChar)
-                                .Replace('\\', Path.DirectorySeparatorChar)
-                                .TrimStart(Path.DirectorySeparatorChar),
-                    StringComparison.OrdinalIgnoreCase)))
-                return true;
-
-            if (user.AccessibleProjectIds == null || user.AccessibleProjectIds.Count == 0)
-                return false;
-
-            var projects = await _db.Projects
-                .Where(p => user.AccessibleProjectIds.Contains(p.Id))
-                .ToListAsync();
-
-            return projects.Any(p =>
-                targetPath.StartsWith(
-                    p.TargetPath.Replace('/', Path.DirectorySeparatorChar)
-                                .Replace('\\', Path.DirectorySeparatorChar)
-                                .TrimStart(Path.DirectorySeparatorChar),
-                    StringComparison.OrdinalIgnoreCase));
+            // 匹配最具体的项目目录，避免同名渠道之间互相继承权限。
+            var path = targetPath.Replace('\\', '/').Trim('/');
+            var ancestors = new List<string> { path };
+            for (var i = path.IndexOf('/'); i >= 0; i = path.IndexOf('/', i + 1))
+                ancestors.Add(path[..i]);
+            var project = await _db.Projects.AsNoTracking()
+                .Where(p => ancestors.Contains(p.TargetPath.Replace("\\", "/").Trim('/')))
+                .OrderByDescending(p => p.TargetPath.Length)
+                .Select(p => new { p.Id, p.IsFreeAccess }).FirstOrDefaultAsync();
+            return project != null && (project.IsFreeAccess || user.AccessibleProjectIds.Contains(project.Id));
         }
 
 

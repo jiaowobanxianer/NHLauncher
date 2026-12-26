@@ -96,6 +96,30 @@ public class PublicationTests : IDisposable
         Assert.Equal(json, File.ReadAllText(path));
     }
 
+    [Fact]
+    public async Task GrantsAndRevocationSelectExactChannelAndRejectAmbiguousNames()
+    {
+        _db.Projects.AddRange(
+            new Launcher.Shared.Project { ProjectName = "Game", TargetPath = "Game/Win" },
+            new Launcher.Shared.Project { ProjectName = "Game", TargetPath = "Game/Beta" });
+        var user = await SignIn();
+        Task<IActionResult> Change(string targets, string command = "givepower")
+            => Call(command, user: user.UserName, projects: targets);
+        Assert.IsType<BadRequestObjectResult>(await Change("Game"));
+        Assert.IsType<NotFoundObjectResult>(await Change("Game/Win|Unknown"));
+        Assert.Empty(user.AccessibleProjectIds);
+        Assert.IsType<OkObjectResult>(await Change("Game/Win|Game/Beta|Game/Win"));
+        Assert.Equal(2, (await Catalog()).GetArrayLength());
+        Assert.IsType<OkObjectResult>(await Change("Game/Beta", "revokepower"));
+        Assert.IsType<OkObjectResult>(await Change("Game/Beta", "revokepower"));
+        _db.ChangeTracker.Clear();
+        var catalog = await Catalog();
+        Assert.Equal(1, catalog.GetArrayLength());
+        Assert.Equal("Game/Win", catalog[0].GetProperty("TargetPath").GetString());
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await Call("getmanifest", "Game/WinBeta", apiKey: null)).StatusCode);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await Call("getmanifest", "Game/Beta", apiKey: null)).StatusCode);
+    }
+
     private static async Task<Manifest?> ReadResponse(string json)
     {
         using var client = new HttpClient(new ResponseHandler(json));
