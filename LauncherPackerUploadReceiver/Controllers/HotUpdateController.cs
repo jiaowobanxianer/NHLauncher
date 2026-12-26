@@ -8,7 +8,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
 {
     [Route("[controller]")]
     [ApiController]
-    public class HotUpdateController : ControllerBase
+    public partial class HotUpdateController : ControllerBase
     {
         private readonly string _apiKey;
         private readonly LauncherDbContext _db;
@@ -38,7 +38,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             [FromForm] string? code = null,
             [FromForm] string? listing = null,
             [FromForm] bool? required = null,
-            [FromForm] int? rollout = null)
+            [FromForm] int? rollout = null,
+            [FromForm] string? activity = null)
         {
             if (string.IsNullOrWhiteSpace(cmd))
                 return BadRequest("缺少 cmd 参数");
@@ -55,6 +56,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 "revokepower" => await ChangeAccessAsync(userName, projectNames, apiKey, grant: false),
                 "issuecode" => await IssueCodeAsync(apiKey, targetPath, days),
                 "overview" => await OverviewAsync(apiKey),
+                "activity" => await RecordActivityAsync(targetPath ?? "", activity),
+                "metrics" => await MetricsAsync(targetPath ?? "", days ?? 7, apiKey),
                 "setlisting" => await SetListingAsync(apiKey, targetPath ?? "", listing),
                 "redeem" => await RedeemAsync(code),
                 "getmanifest" => await GetProjectManifestAsync(targetPath ?? "", apiKey ?? ""),

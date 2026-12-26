@@ -110,6 +110,30 @@ namespace LauncherPackerUploadReceiver.Migrations
                     b.ToTable("UserSessions");
                 });
 
+            modelBuilder.Entity("LauncherPakcerUploadReceiver.Data.ChannelActivity", b =>
+                {
+                    b.Property<int>("ProjectId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("DayUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Downloads")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Launches")
+                        .HasColumnType("int");
+
+                    b.HasKey("ProjectId", "DayUtc", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("ChannelActivities");
+                });
+
             modelBuilder.Entity("LauncherPakcerUploadReceiver.Data.ProjectGrant", b =>
                 {
                     b.Property<int>("Id")
@@ -164,6 +188,21 @@ namespace LauncherPackerUploadReceiver.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("LauncherPakcerUploadReceiver.Data.ChannelActivity", b =>
+                {
+                    b.HasOne("Launcher.Shared.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Launcher.Shared.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("LauncherPakcerUploadReceiver.Data.ProjectGrant", b =>

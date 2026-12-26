@@ -176,6 +176,44 @@ public class PublicationTests : IDisposable
     }
 
     [Fact]
+    public async Task MetricsAreChannelScopedAndDeduplicateActiveAccountsAcrossDays()
+    {
+        Task<IActionResult> Record(string kind) => _api.HandleCommand("activity", Target, null, null, null, null, null, null, activity: kind);
+        async Task<JsonElement> Metrics(int days, string channel = Target) =>
+            JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await Call("metrics", channel, days: days)).Value);
+        Assert.IsType<UnauthorizedObjectResult>(await Record("launch"));
+        var user = await SignIn();
+        var project = new Launcher.Shared.Project { ProjectName = "Game", TargetPath = Target };
+        _db.Projects.AddRange(project, new Launcher.Shared.Project { ProjectName = "Game", TargetPath = "Game/Beta" });
+        await _db.SaveChangesAsync();
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await Record("launch")).StatusCode);
+        Assert.IsType<BadRequestObjectResult>(await Record("invalid"));
+        Assert.IsType<UnauthorizedObjectResult>(await Call("metrics", apiKey: null));
+        Assert.IsType<BadRequestObjectResult>(await Call("metrics", days: 8));
+        await Call("setaccess", free: "true");
+        Assert.IsType<NoContentResult>(await Record("download"));
+        Assert.Equal(0, (await Metrics(1)).GetProperty("active").GetInt32());
+        Assert.IsType<NoContentResult>(await Record("launch"));
+        Assert.IsType<NoContentResult>(await Record("launch"));
+        var other = new Launcher.Shared.UserAccount { UserName = "second" };
+        _db.Users.Add(other);
+        await _db.SaveChangesAsync();
+        _db.ChannelActivities.AddRange(
+            new ChannelActivity { ProjectId = project.Id, UserId = user.Id, DayUtc = DateTime.UtcNow.Date.AddDays(-6), Launches = 1 },
+            new ChannelActivity { ProjectId = project.Id, UserId = other.Id, DayUtc = DateTime.UtcNow.Date.AddDays(-7), Launches = 1 });
+        await _db.SaveChangesAsync();
+        var today = await Metrics(1);
+        Assert.Equal(1, today.GetProperty("downloads").GetInt32());
+        Assert.Equal(2, today.GetProperty("launches").GetInt32());
+        var week = await Metrics(7);
+        Assert.Equal(3, week.GetProperty("launches").GetInt32());
+        Assert.Equal(1, week.GetProperty("active").GetInt32());
+        Assert.Equal(2, (await Metrics(30)).GetProperty("active").GetInt32());
+        Assert.Equal(0, (await Metrics(30, "Game/Beta")).GetProperty("launches").GetInt32());
+        Assert.DoesNotContain(user.UserName, week.GetRawText());
+    }
+
+    [Fact]
     public async Task OfflineAccessIsOptInAndCappedByBothTrialAndSession()
     {
         var user = await SignIn();
