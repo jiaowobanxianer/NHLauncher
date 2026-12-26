@@ -83,17 +83,16 @@ namespace NHLauncher.ViewModels
                     string updaterExe = Path.Combine(AppContext.BaseDirectory, "NHLauncher.Updater.exe");
                     if (File.Exists(updaterExe))
                     {
-                        string tempUpdateDir = setting.LocalPath;
-                        string mainExeName = "NHLauncher.Desktop.exe"; // 主程序名字
-
-                        Process.Start(new ProcessStartInfo
+                        await Task.Run(() => updater.StartLauncherInstall(package =>
                         {
-                            FileName = updaterExe,
-                            ArgumentList = { $"{AppContext.BaseDirectory}", $"{tempUpdateDir}", $"{mainExeName}"
-                            },
-                            WorkingDirectory = AppContext.BaseDirectory,
-                            UseShellExecute = true
-                        });
+                            using var process = Process.Start(new ProcessStartInfo
+                            {
+                                FileName = updaterExe,
+                                ArgumentList = { AppContext.BaseDirectory, package, "NHLauncher.Desktop.exe" },
+                                WorkingDirectory = AppContext.BaseDirectory,
+                                UseShellExecute = true
+                            }) ?? throw new InvalidOperationException("未能启动更新程序。");
+                        }));
                         owner.Close();
                         Environment.Exit(10086);
                     }

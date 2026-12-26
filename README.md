@@ -274,13 +274,13 @@ launcher/
 
 1. 读取启动器目录的本地清单并获取远程清单。
 2. 下载到 `Games/NHLauncher/Win`，保留安装目录中的原清单。选择稍后重启时，下次检查更新会重新校验暂存文件，只补下载缺失或损坏的文件。
-3. 用户确认重启后，启动 `NHLauncher.Updater.exe`，退出主程序。
+3. 用户确认重启后，启动器按本次清单组装独立安装目录，再启动 `NHLauncher.Updater.exe` 并退出。启动更新器失败时，已下载的文件会放回暂存目录供重试。
 4. 更新程序等待退出后复制文件、清理临时更新目录，再启动 `NHLauncher.Desktop.exe`。
 
 注意：
 
 - 当前重启的主程序名在代码中固定为 `NHLauncher.Desktop.exe`，不能仅通过修改 `AppName` 来改变。
-- 更新程序跳过路径中含 `Games` 的文件、`update_error.log` 以及文件名以 `setting.json` 结尾的文件；其他配置文件未必受保护，应检查发布内容。
+- 启动器交给更新程序的文件不包含根目录的 `setting.json`、`update_error.log`、`NHLauncher.Updater.exe`、`Games/` 下的文件或清单之外的旧文件。随包更新程序可能复制输入目录中的全部文件，请勿直接对整个暂存目录运行它。发布前仍需检查 `launcher_endpoint.txt`、`updater.json` 等部署配置。
 - 自更新依赖 Windows 可执行更新程序，并要求安装目录可写；不要把更新临时目录指向已有应用目录。
 
 ## 发布构建

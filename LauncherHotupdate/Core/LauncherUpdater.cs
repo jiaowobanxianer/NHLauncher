@@ -112,6 +112,13 @@ namespace LauncherHotupdate.Core
             callBack?.Invoke("c");
         }
 
+        public void StartLauncherInstall(Action<string> startUpdater)
+        {
+            var manifest = LoadInstalledManifest(_settings.ManifestFile)
+                ?? throw new InvalidDataException("暂存的启动器清单无效。");
+            LauncherInstall.Start(_settings.LocalPath, manifest, startUpdater);
+        }
+
         private void SaveManifest(Manifest manifest)
         {
             var path = _settings.ManifestFile;
