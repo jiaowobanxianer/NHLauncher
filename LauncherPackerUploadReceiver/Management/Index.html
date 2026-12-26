@@ -42,6 +42,10 @@ input,textarea{width:100%;font-weight:400;min-width:0}
 #projects button{text-align:left;border-color:transparent;overflow-wrap:anywhere}
 #projects button[aria-current=true]{background:#e3f3f0;color:#035a52;border-color:#a8d8d1}
 #projects small{display:block;font-weight:400}
+#audit{margin-bottom:16px;padding:12px 18px}
+#auditLog{max-height:320px;overflow:auto;margin-top:10px;overflow-wrap:anywhere}
+#auditLog article{padding:10px 0;border-top:1px solid var(--line)}
+#auditLog small{display:block}
 #target,#operator{overflow-wrap:anywhere;max-width:100%}
 #period{border:1px solid #cbd7dd;border-radius:7px;padding:6px 9px;color:var(--ink);background:white;font:inherit}
 #metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;background:#f0f7f6;color:#084b46;border-radius:10px;padding:14px;margin:12px 0 6px}
@@ -79,6 +83,12 @@ section+section{margin-top:22px;border-top:1px solid #e1e9ec;padding-top:20px}
 <div class="row"><h1>应用分发</h1><span id="operator" class="badge"></span><button id="reload" class="end">刷新数据</button></div>
 <div id="alert" role="status"></div>
 <div id="stats"></div>
+<details class="card" id="audit" hidden>
+<summary>管理操作日志</summary>
+<div class="row"><small>仅全权管理员可见，时间按本机显示</small><button class="end" id="auditRefresh">刷新日志</button></div>
+<div id="auditLog"></div>
+<button hidden id="auditMore">更早的记录</button>
+</details>
 <div class="layout">
 <aside class="card"><h2>项目与渠道</h2>
 <input id="search" type="search" aria-label="筛选项目" placeholder="按名称或路径筛选">
@@ -280,11 +290,34 @@ function showRole(){
     const {name,role}=state.admin
     const labels={Owner:'全权管理员',Publisher:'版本发布',Operations:'运营管理',Viewer:'只读'}
     $('operator').textContent=name+' · '+labels[role]
+    $('audit').hidden=role!=='Owner'
     const operate=role==='Operations'||role==='Owner'
     for (const id of ['toggle','permissions','saveListing'])$(id).hidden=!operate
     for(const input of $('listing').querySelectorAll('input,textarea'))input.readOnly=!operate
     for(const id of ['requireUpdate','clearMinimum','rolloutEdit'])$(id).hidden=!canPublish()
 }
+const auditLabels={register:'注册账号',givepower:'授予权限',revokepower:'撤销权限',issuecode:'生成兑换码',setlisting:'保存资料',setaccess:'变更免费状态',upload:'上传',setminimum:'更新策略',rollout:'扩大灰度',rollback:'回滚版本',audit:'读取日志',cleanup:'清理历史'}
+let cursor
+async function loadAudit(append=false){
+    const log=$('auditLog')
+    const data=await api('audit',append?{before:cursor}:{})
+    if(!append)log.replaceChildren()
+    if(!data.entries.length&&!append)log.append(node('p','暂无管理操作','sub'))
+    for(const entry of data.entries){
+        const row=node('article','')
+        const result=entry.status<300?'成功':entry.status===403?'无权限':'失败 '+entry.status
+        row.append(node('strong',entry.actor+' · '+(auditLabels[entry.operation]||entry.operation)+' · '),
+            node('span',result,entry.status<300?'badge':'danger'),
+            node('small',[new Date(entry.occurredUtc).toLocaleString(),entry.target,entry.subject,entry.detail].filter(Boolean).join('　')))
+        log.append(row)
+        cursor=entry.id
+    }
+    $('auditMore').hidden=!data.more
+    if(!append)log.scrollTop=0
+}
+$('audit').ontoggle=()=>{if($('audit').open)run(()=>loadAudit())}
+$('auditRefresh').onclick=()=>run(()=>loadAudit())
+$('auditMore').onclick=()=>run(()=>loadAudit(true))
 async function refresh(){
     state=await api('overview')
     showRole()

@@ -113,7 +113,7 @@ dotnet tool install --global dotnet-ef --version 8.0.25
 dotnet ef database update --project .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver.csproj --startup-project .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver.csproj
 ```
 
-升级现有服务端时，先备份数据库，依次应用 `20261226170146_ProjectGrants` 和 `20261226181131_ChannelActivity` 迁移。已应用过的迁移无需重复执行。新表分别记录授权和每日渠道使用计数，旧版永久授权仍可读取。迁移前不要将新版服务接入正式流量。设计时工具从服务端配置或 `ConnectionStrings__DefaultConnection` 环境变量读取连接字符串。
+升级现有服务端时，先备份数据库，依次应用 `20261226170146_ProjectGrants`、`20261226181131_ChannelActivity` 和 `20261226183547_ManagementAudit` 迁移。已应用过的迁移无需重复执行。新表分别记录授权、每日渠道使用计数和管理日志，旧版永久授权仍可读取。迁移前不要将新版服务接入正式流量。设计时工具从服务端配置或 `ConnectionStrings__DefaultConnection` 环境变量读取连接字符串。
 
 之后启动服务端。统一接口为 `POST /HotUpdate`；Development 环境下启用 `/swagger`。
 
@@ -351,6 +351,8 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 
 ### 管理页与使用情况
 
+全权管理员可展开“管理操作日志”按时间倒序查看，每页 30 条。服务端记录已识别管理员的写入操作和被拒操作，包括操作者、角色、渠道、目标账号、部分业务参数和 HTTP 结果。不会保存表单全文、文件、密钥、密码或兑换码正文。数据库日志写入失败时记录服务错误，已完成的业务操作不重复执行。
+
 “渠道使用情况”可查看今天、近 7 天、近 30 天（含今天，按 UTC 日期）的下载完成次数、启动次数和活跃账号数。一次安装、更新或修复实际下载文件并成功写入清单才计一次。启动次数按在线成功创建应用进程计，活跃账号在整个所选周期去重。离线启动、手动项目及旧启动器不会上报。客户端只提交项目路径和操作类型，服务端按登录账号、项目和日期累加。上报失败不影响使用，不重发，统计可能少于实际发生次数。
 
 管理页面默认关闭。设置服务端环境变量 `Management__Enabled=true` 后重启服务，从本机访问服务地址的 `/manage`，输入当前管理密钥。请勿将此路径通过反向代理公开。管理密钥仅用于当前页面会话，锁定后清除。
@@ -375,6 +377,7 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 | `rollout` | 传 `currentVersion` 和 `rollout`，仅允许扩大比例至 100 | 管理 `apiKey` |
 | `activity` | 按授权项目上报一次 `activity=download` 或 `activity=launch` | 有效 Cookie |
 | `metrics` | 查询指定项目统计，`days` 可选 1、7、30，默认 7 | 管理 `apiKey` |
+| `audit` | 读取管理日志，传 `before` 读取指定 ID 之前的记录 | 全权管理员 |
 | `givepower` | 授予项目权限，`days` 可填 1 到 3650，留空为永久。已有永久授权不会自动缩短 | 管理 `apiKey` |
 | `revokepower` | 撤销用户的显式授权，免费项目仍可访问 | 管理 `apiKey` |
 | `issuecode` | 按项目路径 `targetPath` 生成一次性兑换码，`days` 可指定兑换后的授权天数 | 管理 `apiKey` |
