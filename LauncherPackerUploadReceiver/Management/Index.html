@@ -91,6 +91,8 @@ section+section{margin-top:22px;border-top:1px solid #e1e9ec;padding-top:20px}
 <label>渠道<input id="channel" maxlength="40" placeholder="正式版、测试版等"></label>
 </div>
 <label>应用简介<textarea id="summary" rows="2" maxlength="1000"></textarea></label>
+<label>允许离线启动的小时数<input id="offlineHours" type="number" min="0" max="168" step="1" required value="0"></label>
+<p class="sub">0 表示始终在线校验。最长 168 小时，不能超过会话或授权到期时间。离线设备会在下次联网校验或到期时停止使用已撤销的授权。</p>
 <label>公告<textarea id="notice" rows="2" maxlength="1000" placeholder="客户端刷新应用列表后可见"></textarea></label>
 <button id="saveListing">保存资料</button>
 </details>
@@ -189,6 +191,7 @@ async function choose(item) {
     if(!project)return
     $('title').textContent=project.listing?.displayName||project.projectName
     for(const name of fields)$(name).value=project.listing?.[name]||''
+    $('offlineHours').value=project.listing?.offlineHours??0
     $('target').textContent=project.targetPath
     $('access').textContent=project.isFreeAccess?'免费':'需授权'
     $('toggle').textContent=project.isFreeAccess?'设为需授权':'设为免费'
@@ -256,6 +259,8 @@ $('login').onsubmit=e=>{
 const fields=['displayName','platform','channel','summary','notice']
 $('saveListing').onclick=()=>run(async()=>{
     const data=Object.fromEntries(fields.map(name=>[name,$(name).value.trim()]))
+    if(!$('offlineHours').checkValidity())throw new Error('离线时长应为 0 到 168 的整数。')
+    data.offlineHours=$('offlineHours').valueAsNumber
     await api('setlisting',{targetPath:project.targetPath,listing:JSON.stringify(data)})
     project.listing=data
     $('title').textContent=data.displayName||project.projectName

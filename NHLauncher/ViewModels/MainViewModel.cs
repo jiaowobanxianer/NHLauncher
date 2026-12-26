@@ -28,6 +28,7 @@ namespace NHLauncher.ViewModels
             Launch,
             Update,
             RequiredUpdate,
+            OfflineLaunch,
             Checking,
             Retry
         }
@@ -214,8 +215,18 @@ namespace NHLauncher.ViewModels
         {
             LoadLocalSettings();
             var version = _sessionVersion;
-            var (loggedIn, account) = await manager.IsLoggedIn();
-            if (version != _sessionVersion || !loggedIn) return;
+            var (state, account) = await manager.GetSessionAsync();
+            if (version != _sessionVersion || state == LauncherUpdateManager.SessionState.Invalid) return;
+            if (state == LauncherUpdateManager.SessionState.Unreachable)
+            {
+                var offline = SettingHelper.LoadOrCreateSetting().FindAll(item => manager.OfflineExpiry(item).HasValue);
+                if (offline.Count == 0) return;
+                UserName = account;
+                IsLoggedIn = true;
+                ReplaceCatalog(offline);
+                LogMessages.Add("暂时无法联网，仅恢复已安装且离线授权有效的云端应用。");
+                return;
+            }
             await LoadAccountAsync(account ?? "");
         }
 
@@ -305,7 +316,8 @@ namespace NHLauncher.ViewModels
                 await CheckUpdate();
                 return;
             }
-            if (current.Setting.InstallationPending || CurrentButtonState != LauncherButtonState.Launch)
+            if (current.Setting.InstallationPending || (CurrentButtonState != LauncherButtonState.Launch &&
+                CurrentButtonState != LauncherButtonState.OfflineLaunch))
             {
                 await DownloadAsync(current, full: CurrentButtonState == LauncherButtonState.Download);
                 return;
@@ -328,7 +340,15 @@ namespace NHLauncher.ViewModels
                 if (version != _checkVersion || !IsSelected(current) || Downloading || UninstallPromptVisible ||
                     current.Setting.InstallationPending) return;
             }
-            if (CurrentButtonState != LauncherButtonState.Launch && !(allowOptional && CanLaunchPrevious)) return;
+            if (CurrentButtonState == LauncherButtonState.OfflineLaunch)
+            {
+                if (!manager.OfflineExpiry(current.Setting).HasValue)
+                {
+                    CurrentButtonState = LauncherButtonState.Retry;
+                    return;
+                }
+            }
+            else if (CurrentButtonState != LauncherButtonState.Launch && !(allowOptional && CanLaunchPrevious)) return;
             try
             {
                 Process.Start(new ProcessStartInfo
@@ -451,6 +471,13 @@ namespace NHLauncher.ViewModels
             catch (Exception ex)
             {
                 if (version != _checkVersion || !IsSelected(setting)) return;
+                if ((ex is System.Net.Http.HttpRequestException || ex is OperationCanceledException) &&
+                    manager.OfflineExpiry(setting.Setting) is DateTime end)
+                {
+                    CurrentButtonState = LauncherButtonState.OfflineLaunch;
+                    LogMessages.Add($"离线启动许可有效至 {end.ToLocalTime():yyyy-MM-dd HH:mm}。");
+                    return;
+                }
                 CurrentButtonState = setting.Setting.CatalogId.HasValue ? LauncherButtonState.Retry : LauncherButtonState.Launch;
                 if (manual || setting.Setting.CatalogId.HasValue)
                     LogMessages.Add("无法检查更新，请刷新应用或重试。" + ex.Message);
