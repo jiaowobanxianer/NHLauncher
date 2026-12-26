@@ -102,7 +102,7 @@ dotnet run --project .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver
 
 仓库包含 EF Core 迁移，但服务启动时**不会自动执行迁移**。
 
-**执行迁移前必须检查设计时连接配置**：`LauncherDbContextFactory` 创建的上下文未设置数据库选项，会进入 `LauncherDbContext.OnConfiguring` 的硬编码后备配置。只修改 `appsettings.json` 不会自动改变该设计时连接。请先将设计时配置改为自己的数据库，或调整工厂使其读取运行时配置；不要沿用仓库中的后备凭据。
+**执行前先备份目标数据库并核对实例和库名。** 设计时工厂 `LauncherDbContextFactory` 从 `appsettings.json` 读取 `ConnectionStrings.DefaultConnection`，环境变量 `ConnectionStrings__DefaultConnection` 优先。未配置时使用本机 `127.0.0.1` 的 `launcherdb` 作为后备。请给迁移进程显式指定目标连接。
 
 配置正确后，使用与项目 EF Core 8 匹配的 `dotnet-ef` 工具执行：
 
@@ -113,7 +113,7 @@ dotnet tool install --global dotnet-ef --version 8.0.25
 dotnet ef database update --project .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver.csproj --startup-project .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver.csproj
 ```
 
-升级现有服务端时，先备份数据库，依次应用 `20261226170146_ProjectGrants`、`20261226181131_ChannelActivity` 和 `20261226183547_ManagementAudit` 迁移。已应用过的迁移无需重复执行。新表分别记录授权、每日渠道使用计数和管理日志，旧版永久授权仍可读取。迁移前不要将新版服务接入正式流量。设计时工具从服务端配置或 `ConnectionStrings__DefaultConnection` 环境变量读取连接字符串。
+升级现有服务端时，按顺序应用 `20261226170146_ProjectGrants`、`20261226181131_ChannelActivity` 和 `20261226183547_ManagementAudit` 迁移。已应用过的迁移无需重复执行。新表分别记录授权、每日渠道使用计数和管理日志，旧版永久授权仍可读取。迁移完成后再将新版服务接入正式流量。
 
 之后启动服务端。统一接口为 `POST /HotUpdate`；Development 环境下启用 `/swagger`。
 
@@ -370,33 +370,33 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 
 ## API 概览
 
-所有操作均提交到 `POST /HotUpdate`，通过表单字段 `cmd` 区分；文件上传使用 `multipart/form-data`。
+所有操作均提交到 `POST /HotUpdate`，通过表单字段 `cmd` 区分。文件上传使用 `multipart/form-data`。管理操作须在 `apiKey` 中提交对应角色的密钥。
 
 | `cmd` | 用途 | 主要认证要求 |
 | --- | --- | --- |
-| `register` | 注册用户 | 管理 `apiKey` |
+| `register` | 注册用户 | `Operations` 或 `Owner` |
 | `login` | 登录并获取 `LauncherAuth` Cookie | 用户名与客户端处理后的密码 |
 | `logout` | 删除当前会话 | 当前 Cookie（如有） |
 | `verify` | 验证会话 | 有效 Cookie |
 | `getprojects` | 获取免费及显式获授权的项目 | 有效 Cookie |
-| `overview` | 项目与账号、试用和兑换统计 | 管理 `apiKey` |
-| `setlisting` | 更新指定渠道的显示名称、平台、渠道、应用简介和公告。资料独立于程序版本，保存到项目的 `.nh-releases/listing.json` | 管理 `apiKey` |
-| `setaccess` | 按完整项目路径调整免费状态，`isFree` 传 true 或 false | 管理 `apiKey` |
-| `setminimum` | 传 `currentVersion` 和 `required`，设当前版本为启动下限或清除下限 | 管理 `apiKey` |
-| `rollout` | 传 `currentVersion` 和 `rollout`，仅允许扩大比例至 100 | 管理 `apiKey` |
+| `overview` | 项目与账号、试用和兑换统计 | 所有管理员 |
+| `setlisting` | 更新指定渠道的显示名称、平台、渠道、应用简介和公告。资料独立于程序版本，保存到项目的 `.nh-releases/listing.json` | `Operations` 或 `Owner` |
+| `setaccess` | 按完整项目路径调整免费状态，`isFree` 传 true 或 false | `Operations` 或 `Owner` |
+| `setminimum` | 传 `currentVersion` 和 `required`，设当前版本为启动下限或清除下限 | `Publisher` 或 `Owner` |
+| `rollout` | 传 `currentVersion` 和 `rollout`，仅允许扩大比例至 100 | `Publisher` 或 `Owner` |
 | `activity` | 按授权项目上报一次 `activity=download` 或 `activity=launch` | 有效 Cookie |
-| `metrics` | 查询指定项目统计，`days` 可选 1、7、30，默认 7 | 管理 `apiKey` |
+| `metrics` | 查询指定项目统计，`days` 可选 1、7、30，默认 7 | 所有管理员 |
 | `audit` | 读取管理日志，传 `before` 读取指定 ID 之前的记录 | 全权管理员 |
 | `previewcleanup` / `cleanup` | 指定 `targetPath` 和 `keep`，执行时还须提交本次预览的 `confirmation` | 全权管理员 |
-| `givepower` | 授予项目权限，`days` 可填 1 到 3650，留空为永久。已有永久授权不会自动缩短 | 管理 `apiKey` |
-| `revokepower` | 撤销用户的显式授权，免费项目仍可访问 | 管理 `apiKey` |
-| `issuecode` | 按项目路径 `targetPath` 生成一次性兑换码，`days` 可指定兑换后的授权天数 | 管理 `apiKey` |
+| `givepower` | 授予项目权限，`days` 可填 1 到 3650，留空为永久。已有永久授权不会自动缩短 | `Operations` 或 `Owner` |
+| `revokepower` | 撤销用户的显式授权，免费项目仍可访问 | `Operations` 或 `Owner` |
+| `issuecode` | 按项目路径 `targetPath` 生成一次性兑换码，`days` 可指定兑换后的授权天数 | `Operations` 或 `Owner` |
 | `redeem` | 兑换 `code`，已有访问权限时不消耗兑换码 | 有效 Cookie |
-| `releases` | 读取指定项目的当前版本和可用历史版本 | 管理 `apiKey` |
-| `rollback` | 核对 `currentVersion` 后重新发布 `version` 对应的内容 | 管理 `apiKey` |
-| `getmanifest` | 获取清单，响应 `message` 中包含清单 JSON 字符串 | 管理 `apiKey`，或有效会话及项目访问权限 |
-| `upload` | 暂存文件，最后提交清单时登记项目并切换版本。可传 `required=true` 设为强制更新，`rollout` 指定 0 到 100 的发布比例，省略时为 100 | 管理 `apiKey` |
-| `download` | 下载项目文件 | 有效会话及项目访问权限 |
+| `releases` | 读取指定项目的当前版本和可用历史版本 | 所有管理员 |
+| `rollback` | 核对 `currentVersion` 后重新发布 `version` 对应的内容 | `Publisher` 或 `Owner` |
+| `getmanifest` | 获取清单，响应 `message` 中包含清单 JSON 字符串 | 所有管理员，或有效会话及项目访问权限 |
+| `upload` | 暂存文件，最后提交清单时登记项目并切换版本。可传 `required=true` 设为强制更新，`rollout` 指定 0 到 100 的发布比例，省略时为 100 | `Publisher` 或 `Owner` |
+| `download` | 可通过 `version` 固定清单版本。`offset` 为起始字节，默认 0。有效的非零偏移返回 206 和 `Content-Range`，越界返回 416 | 有效会话及项目访问权限 |
 
 账户注册与登录的密码处理应复用 `Launcher.Shared.PasswordHelper` 和现有客户端流程，不要自行假定接口接收原始明文密码。默认登录会话有效期为 7 天。
 
@@ -410,7 +410,7 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 | 下载完成后找不到可执行文件 | 检查 `AppName` 和项目编辑页中的 `Remote Path`，确认文件位于启动器目录下的 `Games/{RemotePath}` |
 | 修改文件后检测不到更新 | 是否重新生成并上传清单，远程版本时间是否晚于本地；可用修复功能检查文件 |
 | 上传失败或返回 413 | 管理密钥、远程路径、服务端写权限，以及应用服务器和反向代理的请求体限制 |
-| 数据库迁移连接到错误实例 | 设计时工厂与 `OnConfiguring` 的后备连接不一定读取 `appsettings.json` |
+| 数据库迁移连接到错误实例 | 核对迁移进程的 `ConnectionStrings__DefaultConnection` 与服务端配置，确认实例、库名与已应用的迁移 |
 | 局域网或离线使用 | 登录和更新直接访问已配置的服务，无需外网 Ping。服务不可用时可启动手动添加的本地应用，云端应用需持有当前账号和版本的有效离线许可 |
 | 切换账号后提示恢复稳定版 | 当前账号未进入灰度范围。点击“恢复稳定版”按当前账号的清单重新校验安装，保留清单之外的个人文件 |
 | 自更新失败 | `updater.json`、账户权限、更新器文件、目录写权限及 `update_error.log` |
