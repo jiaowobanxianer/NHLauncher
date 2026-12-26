@@ -56,6 +56,46 @@ public class PublicationTests : IDisposable
     public async Task EmptyOrMalformedResponseCannotTriggerAFullPublish()
         => await Assert.ThrowsAsync<InvalidDataException>(() => ReadResponse("{}"));
 
+    private async Task<Launcher.Shared.UserAccount> SignIn()
+    {
+        var user = new Launcher.Shared.UserAccount { UserName = "reader" };
+        _db.UserSessions.Add(new Launcher.Shared.UserSession
+        {
+            Token = "fixture", User = user, ExpireUtc = DateTime.UtcNow.AddDays(1)
+        });
+        await _db.SaveChangesAsync();
+        _api.Request.Headers.Cookie = "LauncherAuth=fixture";
+        return user;
+    }
+
+    private async Task<JsonElement> Catalog()
+    {
+        var result = Assert.IsType<OkObjectResult>(await Call("getprojects", apiKey: null));
+        return JsonSerializer.SerializeToElement(result.Value).GetProperty("projects");
+    }
+
+    [Fact]
+    public async Task AccessOnlyChangeUpdatesCatalogWithoutReuploadOrChangingManifest()
+    {
+        var folder = _root.CreateSubdirectory(Target);
+        var path = Path.Combine(folder.FullName, "manifest.json");
+        const string json = """{"Version":"20260302-010101","Files":[]}""";
+        File.WriteAllText(path, json);
+        _db.Projects.Add(new Launcher.Shared.Project { ProjectName = "Game", TargetPath = Target });
+        await SignIn();
+        Assert.Equal(0, (await Catalog()).GetArrayLength());
+        Assert.IsType<UnauthorizedObjectResult>(await Call("setaccess", free: "true", apiKey: null));
+        Assert.IsType<BadRequestObjectResult>(await Call("setaccess", free: "invalid"));
+        Assert.IsType<OkObjectResult>(await Call("setaccess", free: "true"));
+        Assert.Equal(1, (await Catalog()).GetArrayLength());
+        var reply = Assert.IsType<OkObjectResult>(await Call("getmanifest", apiKey: null));
+        var remote = await ReadResponse(JsonSerializer.Serialize(reply.Value));
+        Assert.True(remote!.PublishedFree);
+        Assert.IsType<OkObjectResult>(await Call("setaccess", free: "false"));
+        Assert.Equal(0, (await Catalog()).GetArrayLength());
+        Assert.Equal(json, File.ReadAllText(path));
+    }
+
     private static async Task<Manifest?> ReadResponse(string json)
     {
         using var client = new HttpClient(new ResponseHandler(json));

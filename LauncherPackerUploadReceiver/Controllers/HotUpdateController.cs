@@ -41,6 +41,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 "logout" => await HandleLogoutAsync(),
                 "verify" => await HandleVerifyAsync(),
                 "getprojects" => await HandleGetProjectsAsync(),
+                "setaccess" => await SetAccessAsync(targetPath, isFree, apiKey),
                 "givepower" => await HandleGivePowerAsync(userName, projectNames, apiKey),
                 "getmanifest" => await GetProjectManifestAsync(targetPath ?? "", apiKey ?? ""),
                 "upload" => await UploadAsync(targetPath ?? "", files, apiKey, isFree ?? ""),
@@ -131,14 +132,28 @@ namespace LauncherPakcerUploadReceiver.Controllers
             return Ok(new { message = $"成功给用户 {userName} 添加项目权限", project = projectNames });
         }
 
+        private async Task<IActionResult> SetAccessAsync(string? targetPath, string? isFree, string? apiKey)
+        {
+            if (apiKey != _apiKey) return Unauthorized("无权限");
+            if (string.IsNullOrWhiteSpace(targetPath) || !bool.TryParse(isFree, out var value))
+                return BadRequest("请指定项目路径和有效的免费标记");
+            var project = await _db.Projects.SingleOrDefaultAsync(p => p.TargetPath == targetPath);
+            if (project == null) return NotFound("项目尚未发布");
+            project.IsFreeAccess = value;
+            await _db.SaveChangesAsync();
+            return Ok(new { isFree = value });
+        }
+
         private async Task<IActionResult> HandleGetProjectsAsync()
         {
             var user = await GetUserFromTokenAsync();
             if (user == null) return Unauthorized("未登录或登录已过期");
 
+            var ids = user.AccessibleProjectIds.ToArray();
             var projects = await _db.Projects
-                .Where(p => user.AccessibleProjectIds.Contains(p.Id))
-                .Select(p => new { p.Id, p.ProjectName, p.TargetPath })
+                .Where(p => p.IsFreeAccess || ids.Contains(p.Id))
+                .OrderBy(p => p.Id)
+                .Select(p => new { p.Id, p.ProjectName, p.TargetPath, p.IsFreeAccess })
                 .ToListAsync();
 
             return Ok(new { message = projects.Count > 0 ? $"共 {projects.Count} 个项目" : "该用户暂无项目", projects });
@@ -195,7 +210,11 @@ namespace LauncherPakcerUploadReceiver.Controllers
             await Task.Yield();
             string manifestFilePath = Path.Combine(GetPath(ref targetPath), "manifest.json");
             if (System.IO.File.Exists(manifestFilePath))
-                return Ok(new { hasManifest = true, message = System.IO.File.ReadAllText(manifestFilePath) });
+            {
+                var isFree = await _db.Projects.Where(p => p.TargetPath == targetPath)
+                    .Select(p => (bool?)p.IsFreeAccess).FirstOrDefaultAsync();
+                return Ok(new { hasManifest = true, isFree, message = await System.IO.File.ReadAllTextAsync(manifestFilePath) });
+            }
 
             // 保留旧发布工具可以识别的提示，新客户端使用独立的状态字段。
             return Ok(new { hasManifest = false, message = "该项目未上传manifest" });

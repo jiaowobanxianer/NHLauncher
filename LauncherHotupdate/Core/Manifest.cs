@@ -7,6 +7,8 @@ namespace LauncherHotupdate.Core
     public class Manifest
     {
         public string Version { get; set; } = string.Empty;
+        [Newtonsoft.Json.JsonIgnore]
+        public bool? PublishedFree { get; internal set; }
         public List<FileEntry> Files { get; set; } = new List<FileEntry>();
 
         internal static bool TryParseVersion(string version, out DateTime parsed)

@@ -142,7 +142,7 @@ dotnet ef database update --project .\LauncherPackerUploadReceiver\LauncherPacke
 
 服务端根据远程路径的首段生成项目名称。因此，示例中的项目名称是 `MyGame`，远程路径是 `MyGame/Win`。
 
-**“免费访问”不等于匿名下载**：当前下载接口仍要求有效登录会话；且 `getprojects` 仅返回账户显式获授权的项目，不会自动列出全部免费项目。若希望项目自动出现在客户端列表中，仍应为账户授权。
+登录后，应用列表同时显示免费项目和当前账号已获授权的项目。下载仍需登录。只调整免费标记时，在发布工具中点击上传即可同步访问设置，无需重新上传应用文件。此功能需要先升级服务端。
 
 ### 5. 配置并启动客户端
 
@@ -315,7 +315,8 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 | `login` | 登录并获取 `LauncherAuth` Cookie | 用户名与客户端处理后的密码 |
 | `logout` | 删除当前会话 | 当前 Cookie（如有） |
 | `verify` | 验证会话 | 有效 Cookie |
-| `getprojects` | 获取显式获授权的项目 | 有效 Cookie |
+| `getprojects` | 获取免费及显式获授权的项目 | 有效 Cookie |
+| `setaccess` | 按完整项目路径调整免费状态，`isFree` 传 true 或 false | 管理 `apiKey` |
 | `givepower` | 为用户添加项目权限 | 管理 `apiKey` |
 | `getmanifest` | 获取清单，响应 `message` 中包含清单 JSON 字符串 | 管理 `apiKey`，或有效会话及项目访问权限 |
 | `upload` | 上传文件并登记项目 | 管理 `apiKey` |

@@ -389,6 +389,19 @@ namespace LauncherPacker
                     PrepareUpload(downloader, projectPath, manifestPath, remoteManifest));
                 if (filesToUpload.Count == 0)
                 {
+                    if (remoteManifest?.PublishedFree is bool publishedFree && publishedFree != isFree)
+                    {
+                        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+                        {
+                            ["cmd"] = "setaccess", ["apiKey"] = apiKey,
+                            ["targetPath"] = remotePath, ["isFree"] = isFree.ToString()
+                        });
+                        using var result = await httpClient.PostAsync(hotUpdateApi, form);
+                        result.EnsureSuccessStatusCode();
+                        UpdateProgressUI("访问权限已更新", 100);
+                        MessageBox.Show("已更新免费访问设置，未重新上传文件。", "信息", MessageBoxButton.OK, MessageBoxImage.Information);
+                        return;
+                    }
                     UpdateProgressUI("没有差异文件", 0);
                     MessageBox.Show("没有检测到差异文件，无需上传。", "信息", MessageBoxButton.OK, MessageBoxImage.Information);
                     return;

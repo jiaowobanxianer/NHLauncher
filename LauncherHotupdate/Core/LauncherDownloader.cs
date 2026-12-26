@@ -98,6 +98,7 @@ namespace LauncherHotupdate.Core
                 throw new InvalidDataException("远程清单的文件列表无效。");
             // 旧发布工具可能把上一次生成的清单也列为下载文件，其摘要与本次清单不符。
             manifest.Files.RemoveAll(file => string.Equals(file.Path, "manifest.json", StringComparison.OrdinalIgnoreCase));
+            manifest.PublishedFree = wrapper.isFree;
             return manifest;
         }
 
@@ -358,6 +359,7 @@ namespace LauncherHotupdate.Core
         public class MessageWrapper
         {
             public bool? hasManifest { get; set; }
+            public bool? isFree { get; set; }
             public string message { get; set; } = string.Empty;
         }
         public void Dispose()
