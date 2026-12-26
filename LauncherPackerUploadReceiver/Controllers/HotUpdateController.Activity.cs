@@ -41,9 +41,8 @@ public partial class HotUpdateController
         return NoContent();
     }
 
-    private async Task<IActionResult> MetricsAsync(string path, int days, string? apiKey)
+    private async Task<IActionResult> MetricsAsync(string path, int days)
     {
-        if (string.IsNullOrWhiteSpace(_apiKey) || apiKey != _apiKey) return Unauthorized("管理密钥无效。");
         if (days is not (1 or 7 or 30) || !TryNormalize(ref path))
             return BadRequest("请选择有效渠道及 1、7 或 30 天。");
         var token = HttpContext.RequestAborted;

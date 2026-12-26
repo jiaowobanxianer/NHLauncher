@@ -10,14 +10,14 @@ namespace LauncherPakcerUploadReceiver.Controllers
     [ApiController]
     public partial class HotUpdateController : ControllerBase
     {
-        private readonly string _apiKey;
+        private readonly UploadSettings _settings;
         private readonly LauncherDbContext _db;
 
         public HotUpdateController(IOptions<UploadSettings> options, LauncherDbContext db,
             Microsoft.Extensions.Caching.Memory.IMemoryCache? cache = null)
         {
             _cache = cache;
-            _apiKey = options.Value.ApiKey;
+            _settings = options.Value;
             _db = db;
         }
 
@@ -44,40 +44,47 @@ namespace LauncherPakcerUploadReceiver.Controllers
             if (string.IsNullOrWhiteSpace(cmd))
                 return BadRequest("缺少 cmd 参数");
 
-            return cmd.ToLowerInvariant() switch
+            cmd = cmd.ToLowerInvariant();
+            switch (cmd)
             {
-                "register" => await HandleRegisterAsync(userName, password, apiKey),
-                "login" => await HandleLoginAsync(userName, password),
-                "logout" => await HandleLogoutAsync(),
-                "verify" => await HandleVerifyAsync(),
-                "getprojects" => await HandleGetProjectsAsync(),
-                "setaccess" => await SetAccessAsync(targetPath, isFree, apiKey),
-                "givepower" => await ChangeAccessAsync(userName, projectNames, apiKey, grant: true, days),
-                "revokepower" => await ChangeAccessAsync(userName, projectNames, apiKey, grant: false),
-                "issuecode" => await IssueCodeAsync(apiKey, targetPath, days),
-                "overview" => await OverviewAsync(apiKey),
-                "activity" => await RecordActivityAsync(targetPath ?? "", activity),
-                "metrics" => await MetricsAsync(targetPath ?? "", days ?? 7, apiKey),
-                "setlisting" => await SetListingAsync(apiKey, targetPath ?? "", listing),
-                "redeem" => await RedeemAsync(code),
-                "getmanifest" => await GetProjectManifestAsync(targetPath ?? "", apiKey ?? ""),
-                "upload" => await UploadAsync(targetPath ?? "", files, apiKey, isFree ?? "", required == true, rollout ?? 100),
-                "setminimum" => await SetPolicyAsync(targetPath ?? "", apiKey, currentVersion, required, null),
-                "rollout" => await SetPolicyAsync(targetPath ?? "", apiKey, currentVersion, null, rollout),
-                "download" => await DownloadAsync(targetPath ?? "", version),
-                "releases" => await ReleaseHistoryAsync(targetPath ?? "", apiKey, false, null, null),
-                "rollback" => await ReleaseHistoryAsync(targetPath ?? "", apiKey, true, version, currentVersion),
+                case "login": return await HandleLoginAsync(userName, password);
+                case "logout": return await HandleLogoutAsync();
+                case "verify": return await HandleVerifyAsync();
+                case "getprojects": return await HandleGetProjectsAsync();
+                case "activity": return await RecordActivityAsync(targetPath ?? "", activity);
+                case "redeem": return await RedeemAsync(code);
+                case "download": return await DownloadAsync(targetPath ?? "", version);
+                case "getmanifest" when string.IsNullOrEmpty(apiKey):
+                    return await GetProjectManifestAsync(targetPath ?? "", false);
+            }
+
+            var admin = _settings.Authenticate(apiKey);
+            if (admin == null) return Unauthorized("管理密钥无效");
+            if (!admin.Allows(cmd)) return StatusCode(403, "当前管理员无权进行此操作。");
+            return cmd switch
+            {
+                "register" => await HandleRegisterAsync(userName, password),
+                "setaccess" => await SetAccessAsync(targetPath, isFree),
+                "givepower" => await ChangeAccessAsync(userName, projectNames, grant: true, days),
+                "revokepower" => await ChangeAccessAsync(userName, projectNames, grant: false),
+                "issuecode" => await IssueCodeAsync(targetPath, days),
+                "overview" => await OverviewAsync(admin),
+                "metrics" => await MetricsAsync(targetPath ?? "", days ?? 7),
+                "setlisting" => await SetListingAsync(targetPath ?? "", listing),
+                "getmanifest" => await GetProjectManifestAsync(targetPath ?? "", true),
+                "upload" => await UploadAsync(targetPath ?? "", files, isFree ?? "", required == true, rollout ?? 100, admin),
+                "setminimum" => await SetPolicyAsync(targetPath ?? "", currentVersion, required, null),
+                "rollout" => await SetPolicyAsync(targetPath ?? "", currentVersion, null, rollout),
+                "releases" => await ReleaseHistoryAsync(targetPath ?? "", false, null, null),
+                "rollback" => await ReleaseHistoryAsync(targetPath ?? "", true, version, currentVersion),
                 _ => BadRequest($"未知命令: {cmd}")
             };
         }
 
         #region 用户注册 / 登录 / 权限
 
-        private async Task<IActionResult> HandleRegisterAsync(string? userName, string? password, string? apiKey)
+        private async Task<IActionResult> HandleRegisterAsync(string? userName, string? password)
         {
-            if (apiKey != _apiKey)
-                return Unauthorized("无权限注册");
-
             if (string.IsNullOrWhiteSpace(userName) || string.IsNullOrWhiteSpace(password))
                 return BadRequest("用户名或密码不能为空");
 
@@ -126,9 +133,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             return Ok(new { message = "登录成功", user = userName, expireUtc = expire });
         }
 
-        private async Task<IActionResult> ChangeAccessAsync(string? userName, string? projectNames, string? apiKey, bool grant, int? days = null)
+        private async Task<IActionResult> ChangeAccessAsync(string? userName, string? projectNames, bool grant, int? days = null)
         {
-            if (apiKey != _apiKey) return Unauthorized("无权限操作");
             if (days is <= 0 or > 3650) return BadRequest("授权天数应为 1 到 3650，留空表示永久。");
             if (string.IsNullOrWhiteSpace(userName) || string.IsNullOrWhiteSpace(projectNames))
                 return BadRequest("用户名或项目名不能为空");
@@ -186,9 +192,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             => _db.ProjectGrants.Where(g => g.UserId == userId && g.RevokedUtc == null &&
                 (g.ExpiresUtc == null || g.ExpiresUtc > now));
 
-        private async Task<IActionResult> SetListingAsync(string? apiKey, string path, string? json)
+        private async Task<IActionResult> SetListingAsync(string path, string? json)
         {
-            if (string.IsNullOrWhiteSpace(_apiKey) || apiKey != _apiKey) return Unauthorized("管理密钥无效");
             if (!TryNormalize(ref path) || string.IsNullOrWhiteSpace(json)) return BadRequest("缺少项目路径或应用资料。");
             if (!await _db.Projects.AnyAsync(p => p.TargetPath == path)) return NotFound("项目尚未发布。");
             ProjectListing? data;
@@ -211,9 +216,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             }
         }
 
-        private async Task<IActionResult> OverviewAsync(string? apiKey)
+        private async Task<IActionResult> OverviewAsync(AdminIdentity admin)
         {
-            if (string.IsNullOrWhiteSpace(_apiKey) || apiKey != _apiKey) return Unauthorized("管理密钥无效");
             var now = DateTime.UtcNow;
             var projects = await _db.Projects.AsNoTracking().OrderBy(x => x.ProjectName).ThenBy(x => x.TargetPath).ToListAsync();
             await LoadListingsAsync(projects);
@@ -222,15 +226,14 @@ namespace LauncherPakcerUploadReceiver.Controllers
             var redeemed = await _db.ProjectGrants.CountAsync(g => g.UserId != null && g.CodeDigest != null);
             var pending = await _db.ProjectGrants.CountAsync(g => g.UserId == null && g.CodeDigest != null && g.RevokedUtc == null);
             Response.Headers.CacheControl = "no-store";
-            return Ok(new { accounts, trials, redeemed, pending, projects });
+            return Ok(new { accounts, trials, redeemed, pending, projects, admin });
         }
 
         private static string CodeDigest(string code)
             => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(code)));
 
-        private async Task<IActionResult> IssueCodeAsync(string? apiKey, string? targetPath, int? days)
+        private async Task<IActionResult> IssueCodeAsync(string? targetPath, int? days)
         {
-            if (apiKey != _apiKey) return Unauthorized("无权限");
             if (days is <= 0 or > 3650) return BadRequest("授权天数应为 1 到 3650，留空表示永久。");
             var project = await _db.Projects.SingleOrDefaultAsync(p => p.TargetPath == targetPath);
             if (project == null) return NotFound("请指定完整项目路径。");
@@ -270,9 +273,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             return Ok(new { message = $"已获得 {project.ProjectName} 的访问权限。", expiresUtc = until });
         }
 
-        private async Task<IActionResult> SetAccessAsync(string? targetPath, string? isFree, string? apiKey)
+        private async Task<IActionResult> SetAccessAsync(string? targetPath, string? isFree)
         {
-            if (apiKey != _apiKey) return Unauthorized("无权限");
             if (string.IsNullOrWhiteSpace(targetPath) || !bool.TryParse(isFree, out var value))
                 return BadRequest("请指定项目路径和有效的免费标记");
             var project = await _db.Projects.SingleOrDefaultAsync(p => p.TargetPath == targetPath);
@@ -337,12 +339,12 @@ namespace LauncherPakcerUploadReceiver.Controllers
 
         private readonly Microsoft.Extensions.Caching.Memory.IMemoryCache? _cache;
 
-        private async Task<IActionResult> GetProjectManifestAsync(string targetPath, string apiKey = "")
+        private async Task<IActionResult> GetProjectManifestAsync(string targetPath, bool management)
         {
             if (!TryNormalize(ref targetPath)) return BadRequest("项目路径无效");
             int? bucket = null;
             UserAccount? user = null;
-            if (string.IsNullOrWhiteSpace(_apiKey) || apiKey != _apiKey)
+            if (!management)
             {
                 user = await GetUserFromTokenAsync();
                 if (user == null) return Unauthorized("未登录或登录已过期");
@@ -385,9 +387,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             return end > now ? DateTime.SpecifyKind(end, DateTimeKind.Utc) : null;
         }
 
-        private async Task<IActionResult> SetPolicyAsync(string path, string? apiKey, string? version, bool? required, int? rollout)
+        private async Task<IActionResult> SetPolicyAsync(string path, string? version, bool? required, int? rollout)
         {
-            if (string.IsNullOrWhiteSpace(_apiKey) || apiKey != _apiKey) return Unauthorized("管理密钥无效");
             if (!TryNormalize(ref path) || (required == null && rollout == null)) return BadRequest("请指定项目和更新策略。");
             var store = Store(path);
             if (!System.IO.File.Exists(store.Current)) return NotFound("项目尚未发布");
@@ -410,9 +411,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             catch (IOException) { return Conflict("版本目录正忙，请刷新后重试。"); }
         }
 
-        private async Task<IActionResult> UploadAsync(string targetPath, List<IFormFile>? files, string? apiKey, string? isFree, bool required, int rollout)
+        private async Task<IActionResult> UploadAsync(string targetPath, List<IFormFile>? files, string? isFree, bool required, int rollout, AdminIdentity admin)
         {
-            if (string.IsNullOrWhiteSpace(_apiKey) || apiKey != _apiKey) return Unauthorized("无权限");
             if (rollout is < 0 or > 100) return BadRequest("灰度比例应在 0 到 100 之间。");
             if (files == null || files.Count == 0) return BadRequest("没有文件上传");
             if (!TryNormalize(ref targetPath)) return BadRequest("项目路径无效");
@@ -439,9 +439,12 @@ namespace LauncherPakcerUploadReceiver.Controllers
                     if (project == null)
                     {
                         project = new Project { ProjectName = targetPath.Split('/')[0], TargetPath = targetPath };
-                        _db.Projects.Add(project);
                     }
-                    project.IsFreeAccess = string.IsNullOrEmpty(isFree) || isFree == "true";
+                    var free = string.IsNullOrEmpty(isFree) || string.Equals(isFree, "true", StringComparison.OrdinalIgnoreCase);
+                    if (!admin.Allows("setaccess") && project.IsFreeAccess != free)
+                        throw new InvalidDataException("发布人员不能更改免费状态，请先由运营管理员设置访问权限。");
+                    if (project.Id == 0) _db.Projects.Add(project);
+                    project.IsFreeAccess = free;
                     await _db.SaveChangesAsync(token);
                 }, token, required: required, rollout: rollout);
                 await transaction.CommitAsync();
@@ -452,10 +455,9 @@ namespace LauncherPakcerUploadReceiver.Controllers
             catch (IOException) { return Conflict("发布目录正忙或无法写入，请检查后重试。"); }
         }
 
-        private async Task<IActionResult> ReleaseHistoryAsync(string targetPath, string? apiKey, bool rollback,
+        private async Task<IActionResult> ReleaseHistoryAsync(string targetPath, bool rollback,
             string? version, string? currentVersion)
         {
-            if (apiKey != _apiKey) return Unauthorized("无权限");
             if (!TryNormalize(ref targetPath)) return BadRequest("项目路径无效");
             var store = Store(targetPath);
             if (!System.IO.File.Exists(store.Current)) return NotFound("项目尚未发布");
@@ -514,7 +516,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
         #endregion
     }
 
-    public class UploadSettings
+    public partial class UploadSettings
     {
         public string ApiKey { get; set; } = string.Empty;
     }

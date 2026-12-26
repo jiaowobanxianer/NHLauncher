@@ -11,7 +11,7 @@ using Xunit;
 
 namespace LauncherHotupdate.Tests;
 
-public class PublicationTests : IDisposable
+public partial class PublicationTests : IDisposable
 {
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory();
     private readonly string? _previousRoot = LauncherPakcerUploadReceiver.Program.ContentRootPath;
