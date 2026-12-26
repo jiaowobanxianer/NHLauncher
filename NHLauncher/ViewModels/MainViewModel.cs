@@ -56,6 +56,12 @@ namespace NHLauncher.ViewModels
         {
             this.owner = owner;
             this.manager = manager;
+            Settings.CollectionChanged += (_, change) =>
+            {
+                if (change.OldItems == null) return;
+                foreach (LauncherSettingWrapper removed in change.OldItems)
+                    removed.ReleaseIcon();
+            };
             Dispatcher.UIThread.InvokeAsync(InitLogin);
             OnError += msg => LogMessages.Add(msg);
         }
@@ -186,6 +192,7 @@ namespace NHLauncher.ViewModels
             {
                 var current = Settings[newValue];
                 Title = current.ProjectId;
+                current.RefreshIcon();
                 ImgAvatar = current.AppIcon;
                 _ = UpdateButtonState(current);
                 LauncherButtonEnabled = true;
@@ -246,8 +253,12 @@ namespace NHLauncher.ViewModels
                 DownloadProgress = 100;
                 DownloadText = "下载完成！";
                 if (repair) LogMessages.Add("修复完成。");
+                setting.RefreshIcon(force: true);
                 if (IsSelected(setting))
+                {
+                    ImgAvatar = setting.AppIcon;
                     CurrentButtonState = File.Exists(ExecutablePath(setting)) ? LauncherButtonState.Launch : LauncherButtonState.Download;
+                }
             }
             catch (Exception ex)
             {
@@ -433,14 +444,60 @@ namespace NHLauncher.ViewModels
 
         public string ProjectId => Setting.ProjectId;
 
-        public Bitmap? AppIcon
+        private Bitmap? _fileIcon;
+        private (DateTime Modified, long Size)? _iconVersion;
+        private bool _iconLoaded;
+
+        public Bitmap AppIcon
         {
             get
             {
-                if (!Setting.TryGetLocalPath(out var localPath)) return ImageHelper.DefaultMap;
-                var path = Combine(localPath, Setting.AppIcon);
-                return ImageHelper.LoadFromFile(path) ?? ImageHelper.DefaultMap;
+                if (!_iconLoaded) RefreshIcon();
+                return _fileIcon ?? ImageHelper.DefaultMap;
             }
+        }
+
+        internal void RefreshIcon(bool force = false)
+        {
+            var old = _fileIcon;
+            var notify = _iconLoaded;
+            Bitmap? next = null;
+            (DateTime Modified, long Size)? version = null;
+            try
+            {
+                if (Setting.TryGetLocalPath(out var directory))
+                {
+                    var file = new FileInfo(Combine(directory, Setting.AppIcon));
+                    if (file.Exists)
+                    {
+                        version = (file.LastWriteTimeUtc, file.Length);
+                        if (!force && _iconLoaded && _iconVersion == version) return;
+                        next = ImageHelper.LoadFromFile(file.FullName);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidDataException or NotSupportedException)
+            {
+                Debug.WriteLine($"项目图标无法解码：{ex.Message}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 临时锁定时，下次选中项目再重试。
+                version = null;
+            }
+
+            _iconLoaded = true;
+            _iconVersion = version;
+            _fileIcon = next;
+            if (notify && old != next) OnPropertyChanged(nameof(AppIcon));
+            if (old != null) Dispatcher.UIThread.Post(old.Dispose, DispatcherPriority.Background);
+        }
+
+        internal void ReleaseIcon()
+        {
+            if (_fileIcon != null) Dispatcher.UIThread.Post(_fileIcon.Dispose, DispatcherPriority.Background);
+            _fileIcon = null;
+            _iconLoaded = false;
         }
 
         public ICommand SelectCommand { get; }
