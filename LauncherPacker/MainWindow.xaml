@@ -1,7 +1,7 @@
 ﻿<Window x:Class="LauncherPacker.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="LauncherPacker" Height="450" Width="400" MinWidth="350">
+        Title="LauncherPacker" Height="490" Width="400" MinWidth="350" MinHeight="465">
     <Grid Margin="10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -68,6 +68,12 @@
                               ToolTip="勾选后旧版本需要更新才能启动。未勾选时沿用此前的最低版本。"/>
                 </StackPanel>
 
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="本次发布比例" VerticalAlignment="Center"/>
+                    <TextBox x:Name="RolloutText" Text="100" Width="55" MinWidth="0" MaxLength="3" Margin="10,3,5,3"
+                             VerticalContentAlignment="Center" ToolTip="0 仅暂存新版，100 全量发布。其他账号继续使用稳定版本。"/>
+                    <TextBlock Text="%　首次发布请用 100%" VerticalAlignment="Center"/>
+                </StackPanel>
                 <TextBlock Text="远程服务器路径：" Margin="0,10,0,0"/>
                 <TextBox x:Name="RemoteURLText" TextChanged="RemoteURLText_TextChanged" ToolTip="输入远程服务器路径"/>
 

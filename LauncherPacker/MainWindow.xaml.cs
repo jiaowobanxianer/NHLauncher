@@ -128,6 +128,7 @@ namespace LauncherPacker
         {
             CurrentProject = project;
             RequireUpdate.IsChecked = false;
+            RolloutText.Text = "100";
             IsFreeCheckBox.IsChecked = project.IsFree;
             FolderPathTextBox.Text = project.ProjectPath;
             RemoteURLText.Text = project.ProjectRemoteUrl;
@@ -465,6 +466,11 @@ namespace LauncherPacker
             // 获取远程清单也是上传流程的一部分，整个流程使用点击时的项目配置。
             var isFree = IsFreeCheckBox.IsChecked == true;
             var required = RequireUpdate.IsChecked == true;
+            if (!int.TryParse(RolloutText.Text, out var rollout) || rollout is < 0 or > 100)
+            {
+                MessageBox.Show("发布比例必须是 0 到 100 的整数。");
+                return;
+            }
             var generation = ++_uploadGeneration;
             UploadButton.IsEnabled = GenerateManifest.IsEnabled = false;
             string currentFile = "";
@@ -475,11 +481,15 @@ namespace LauncherPacker
                 using var downloader = new LauncherDownloader();
                 UpdateProgressUI("检查差异文件…", 0);
                 var remoteManifest = await downloader.LoadRemoteManifestAsync(hotUpdateApi, remotePath, apiKey);
+                if (rollout < 100 && remoteManifest?.SupportsRollout != true)
+                    throw new InvalidOperationException("灰度发布需先全量发布稳定版本，且服务端须支持灰度。");
+                if (remoteManifest is { RolloutPercent: < 100 })
+                    throw new InvalidOperationException("请在管理页扩大灰度比例或回滚当前版本，再发布新版本。");
                 var (filesToUpload, totalBytes) = await Task.Run(() =>
                     PrepareUpload(downloader, projectPath, manifestPath, remoteManifest));
                 if (filesToUpload.Count == 0)
                 {
-                    if (required)
+                    if (required || rollout < 100)
                     {
                         MessageBox.Show("没有新版本。请在管理页调整当前版本的最低启动要求。");
                         return;
@@ -523,6 +533,7 @@ namespace LauncherPacker
                     content.Add(new StringContent("Upload"), "cmd");
                     content.Add(new StringContent(isFree ? "" : "123"), "isFree");
                     content.Add(new StringContent(required.ToString()), "required");
+                    content.Add(new StringContent(rollout.ToString()), "rollout");
 
                     // 追踪当前批次内部各文件的实时进度
                     var fileUploadProgresses = new System.Collections.Concurrent.ConcurrentDictionary<string, long>();
@@ -588,6 +599,7 @@ namespace LauncherPacker
 
                 ++_uploadGeneration;
                 RequireUpdate.IsChecked = false;
+                RolloutText.Text = "100";
                 UpdateProgressUI($"上传完成：{totalFiles} 个文件", 100);
                 MessageBox.Show($"上传完成，总文件 {totalFiles} 个，差异文件 {totalFiles - 1} 个。", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
             }

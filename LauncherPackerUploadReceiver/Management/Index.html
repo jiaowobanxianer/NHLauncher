@@ -106,6 +106,11 @@ section+section{margin-top:22px;border-top:1px solid #e1e9ec;padding-top:20px}
 </section>
 <section>
 <div class="row"><h3>版本历史</h3><span id="current" class="sub end"></span></div>
+<div id="rolloutPanel" hidden>
+<p id="rolloutInfo" class="sub"></p>
+<div class="fields"><label>扩大至百分之<input id="percent" type="number" step="1" max="100" required></label>
+<button id="promote">扩大范围</button></div>
+</div>
 <div class="row"><span class="sub" id="minimum"></span><button class="end" id="requireUpdate">设为强制</button><button id="clearMinimum">取消限制</button></div>
 <div id="versions"></div>
 </section>
@@ -190,10 +195,25 @@ async function choose(item) {
     $('issue').disabled=project.isFreeAccess
     $('versions').replaceChildren()
     $('current').textContent=''
+    $('rolloutPanel').hidden=true
     $('minimum').textContent=''
     $('requireUpdate').disabled=$('clearMinimum').disabled=true
     const data=await api('releases',{targetPath:project.targetPath})
     $('current').textContent='当前版本  '+data.currentVersion
+    if(data.rollout<100){
+        $('rolloutPanel').hidden=false
+        $('rolloutInfo').textContent='灰度发布 '+data.rollout+'%　其余账号使用 '+data.stableVersion
+        $('percent').min=data.rollout+1
+        $('percent').value=Math.min(100,data.rollout+10)
+        $('promote').onclick=()=>run(async()=>{
+            if(!$('percent').checkValidity())throw new Error('请输入大于当前比例且不超过 100 的整数。')
+            const rollout=$('percent').valueAsNumber
+            if(!confirm('确认将 '+project.targetPath+' 的 '+data.currentVersion+' 扩大至 '+rollout+'%？'))return
+            await api('rollout',{targetPath:project.targetPath,currentVersion:data.currentVersion,rollout})
+            await choose(project)
+            notify(rollout===100?'已全量发布。':'已扩大至 '+rollout+'%。')
+        })
+    }
     $('minimum').textContent=data.minimumVersion?'最低启动版本  '+data.minimumVersion:'可选更新'
     $('requireUpdate').disabled=data.minimumVersion===data.currentVersion
     $('clearMinimum').disabled=!data.minimumVersion
