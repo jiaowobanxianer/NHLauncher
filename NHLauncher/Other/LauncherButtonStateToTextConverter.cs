@@ -19,6 +19,9 @@ namespace NHLauncher.Other
                 MainViewModel.LauncherButtonState.Resume => "继续安装",
                 MainViewModel.LauncherButtonState.Launch => "启动",
                 MainViewModel.LauncherButtonState.Update => "更新",
+                MainViewModel.LauncherButtonState.RequiredUpdate => "必须更新",
+                MainViewModel.LauncherButtonState.Checking => "检查中…",
+                MainViewModel.LauncherButtonState.Retry => "重新检查",
                 _ => "启动"
             };
         }

@@ -195,7 +195,9 @@
 									IsEnabled="{Binding !CancelPending}" HorizontalContentAlignment="Center"
 									Background="Beige" CornerRadius="5"/>
 
-							<Button Foreground="#2D77E5" HorizontalAlignment="Center" Background="Transparent" Command="{Binding CheckUpdate}" CornerRadius="5" Margin="0,10,0,0">
+							<Button Content="启动旧版" IsVisible="{Binding CanLaunchPrevious}" Command="{Binding LaunchPrevious}"
+									Foreground="#2D77E5" Background="Transparent" HorizontalAlignment="Center" Margin="0,10,0,0"/>
+							<Button Foreground="#2D77E5" HorizontalAlignment="Center" Background="Transparent" Command="{Binding CheckUpdate}" IsVisible="{Binding !CanLaunchPrevious}" CornerRadius="5" Margin="0,10,0,0">
 								检查更新
 								<Button.IsEnabled>
 									<MultiBinding Converter="{StaticResource AndConverter}">

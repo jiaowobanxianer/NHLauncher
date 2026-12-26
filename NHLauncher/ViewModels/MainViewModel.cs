@@ -26,15 +26,21 @@ namespace NHLauncher.ViewModels
             Download,
             Resume,
             Launch,
-            Update
+            Update,
+            RequiredUpdate,
+            Checking,
+            Retry
         }
 
-        [ObservableProperty] private LauncherButtonState currentButtonState;
+        [ObservableProperty, NotifyPropertyChangedFor(nameof(CanLaunchPrevious))]
+        private LauncherButtonState currentButtonState;
+        public bool CanLaunchPrevious => CurrentButtonState == LauncherButtonState.Update && !Downloading;
         [ObservableProperty] private Bitmap? imgAvatar;
         [ObservableProperty] private int downloadProgress;
         [ObservableProperty] private string downloadText = "开始下载";
         [ObservableProperty] private int currentSettingIndex = -1;
-        [ObservableProperty] private bool downloading;
+        [ObservableProperty, NotifyPropertyChangedFor(nameof(CanLaunchPrevious))]
+        private bool downloading;
         [ObservableProperty] private bool uninstalling;
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(UninstallPromptVisible), nameof(UninstallDescription))]
@@ -286,19 +292,43 @@ namespace NHLauncher.ViewModels
         }
         public Task CheckUpdate()
         {
-            if (Downloading || !TryGetCurrentSetting(out var current)) return Task.CompletedTask;
+            if (Downloading || CurrentButtonState == LauncherButtonState.Checking || !TryGetCurrentSetting(out var current)) return Task.CompletedTask;
             return UpdateButtonState(current, manual: true);
         }
 
         public async Task LauncherButtonCommand()
         {
             if (Downloading || UninstallPromptVisible || !TryGetCurrentSetting(out var current)) return;
+            if (CurrentButtonState == LauncherButtonState.Checking) return;
+            if (CurrentButtonState == LauncherButtonState.Retry)
+            {
+                await CheckUpdate();
+                return;
+            }
             if (current.Setting.InstallationPending || CurrentButtonState != LauncherButtonState.Launch)
             {
                 await DownloadAsync(current, full: CurrentButtonState == LauncherButtonState.Download);
                 return;
             }
 
+            await LaunchInstalledAsync(current, allowOptional: false);
+        }
+
+        public Task LaunchPrevious() => CanLaunchPrevious && TryGetCurrentSetting(out var item)
+            ? LaunchInstalledAsync(item, allowOptional: true) : Task.CompletedTask;
+
+        private async Task LaunchInstalledAsync(LauncherSettingWrapper current, bool allowOptional)
+        {
+            if (Downloading || UninstallPromptVisible || current.Setting.InstallationPending) return;
+            // 点击启动时重查，避免停留在旧页面期间版本策略已经改变。
+            if (current.Setting.CatalogId.HasValue || IsLoggedIn)
+            {
+                var version = _checkVersion + 1;
+                await UpdateButtonState(current);
+                if (version != _checkVersion || !IsSelected(current) || Downloading || UninstallPromptVisible ||
+                    current.Setting.InstallationPending) return;
+            }
+            if (CurrentButtonState != LauncherButtonState.Launch && !(allowOptional && CanLaunchPrevious)) return;
             try
             {
                 Process.Start(new ProcessStartInfo
@@ -363,6 +393,8 @@ namespace NHLauncher.ViewModels
             {
                 if (IsSelected(setting) && setting.Setting.InstallationPending)
                     CurrentButtonState = LauncherButtonState.Resume;
+                else if (IsSelected(setting) && CurrentButtonState == LauncherButtonState.Checking)
+                    CurrentButtonState = LauncherButtonState.Retry;
                 _activeProgress = null;
                 _downloadCancellation = null;
                 CancelPending = false;
@@ -391,21 +423,37 @@ namespace NHLauncher.ViewModels
                 return;
             }
 
-            if (!manual) CurrentButtonState = LauncherButtonState.Launch;
-            if (Downloading || (!manual && !IsLoggedIn)) return;
+            if (Downloading) return;
+            if (!manual && !IsLoggedIn)
+            {
+                CurrentButtonState = setting.Setting.CatalogId.HasValue ? LauncherButtonState.Retry : LauncherButtonState.Launch;
+                return;
+            }
+            CurrentButtonState = LauncherButtonState.Checking;
             try
             {
                 using var updater = new LauncherUpdater(setting.Setting, manager);
-                var hasUpdate = await updater.HasUpdateAsync();
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var result = await updater.CheckUpdateAsync(timeout.Token);
                 // 旧请求返回时，用户可能已经切换了应用或开始了下载。
                 if (version != _checkVersion || !IsSelected(setting)) return;
-                CurrentButtonState = hasUpdate ? LauncherButtonState.Update : LauncherButtonState.Launch;
-                if (manual)
-                    LogMessages.Add(hasUpdate ? "检测到新版本，点击更新按钮下载。" : "当前已是最新版本。");
+                CurrentButtonState = result switch
+                {
+                    LauncherUpdater.UpdateRequirement.Required => LauncherButtonState.RequiredUpdate,
+                    LauncherUpdater.UpdateRequirement.Optional => LauncherButtonState.Update,
+                    _ => LauncherButtonState.Launch
+                };
+                if (result == LauncherUpdater.UpdateRequirement.Required)
+                    LogMessages.Add("当前版本低于最低启动要求，更新完成后可启动。");
+                else if (manual)
+                    LogMessages.Add(CanLaunchPrevious ? "有可选更新，也可以启动旧版。" : "当前已是最新版本。");
             }
             catch (Exception ex)
             {
-                if (manual && version == _checkVersion && IsSelected(setting)) OnError?.Invoke(ex.Message);
+                if (version != _checkVersion || !IsSelected(setting)) return;
+                CurrentButtonState = setting.Setting.CatalogId.HasValue ? LauncherButtonState.Retry : LauncherButtonState.Launch;
+                if (manual || setting.Setting.CatalogId.HasValue)
+                    LogMessages.Add("无法检查更新，请刷新应用或重试。" + ex.Message);
             }
         }
 
