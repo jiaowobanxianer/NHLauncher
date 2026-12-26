@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 
 namespace LauncherHotupdate.Core
 {
-    public class LauncherDownloader : IDisposable
+    public partial class LauncherDownloader : IDisposable
     {
         private readonly HttpClient _httpClient;
 
@@ -163,7 +163,7 @@ namespace LauncherHotupdate.Core
             CancellationToken token = default,
             string? version = null)
         {
-            return DownloadInternalAsync(files, localPath, progress, callBack, token, async (file, ct) =>
+            return DownloadInternalAsync(files, localPath, progress, callBack, token, async (file, offset, ct) =>
             {
                 using var request = new HttpRequestMessage(HttpMethod.Post, apiUrl)
                 {
@@ -171,6 +171,7 @@ namespace LauncherHotupdate.Core
                     {
                         { new StringContent("download"), "cmd" },
                         { new StringContent(version ?? ""), "version" },
+                        { new StringContent(offset.ToString(System.Globalization.CultureInfo.InvariantCulture)), "offset" },
                         { new StringContent($"{projectPath}/{file.Path}".Replace("\\", "/")), "targetPath" }
                     }
                 };
@@ -189,8 +190,12 @@ namespace LauncherHotupdate.Core
             CancellationToken token = default)
         {
             var baseUrl = $"{cdnBaseUrl.TrimEnd('/')}/{projectPath.Trim('/')}/";
-            return DownloadInternalAsync(files, localPath, progress, callBack, token, (file, ct) =>
-                _httpClient.GetAsync(baseUrl + file.Path.Replace('\\', '/'), HttpCompletionOption.ResponseHeadersRead, ct));
+            return DownloadInternalAsync(files, localPath, progress, callBack, token, async (file, offset, ct) =>
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, baseUrl + file.Path.Replace('\\', '/'));
+                if (offset > 0) request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(offset, null);
+                return await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            });
         }
 
         private async Task DownloadInternalAsync(
@@ -199,7 +204,7 @@ namespace LauncherHotupdate.Core
             IProgress<double>? progress,
             Action<string>? callBack,
             CancellationToken token,
-            Func<Manifest.FileEntry, CancellationToken, Task<HttpResponseMessage>> getResponseAsync)
+            Func<Manifest.FileEntry, long, CancellationToken, Task<HttpResponseMessage>> getResponseAsync)
         {
             using var batch = CancellationTokenSource.CreateLinkedTokenSource(token, _cts.Token, ProcessExit.Token);
             var ct = batch.Token;
@@ -242,7 +247,7 @@ namespace LauncherHotupdate.Core
                         ct.ThrowIfCancellationRequested();
                         var file = files[index];
                         var relative = file.Path?.Replace('\\', '/') ?? "";
-                        if (!LauncherSetting.IsRelativePath(relative))
+                        if (!LauncherSetting.IsRelativePath(relative) || IsPartialPath(relative))
                             throw new InvalidDataException($"清单中的文件路径无效：{file.Path}");
                         var target = Path.Combine(localPath, relative);
                         if (ShouldSkipFile(target, file, buffer, ct))
@@ -254,10 +259,8 @@ namespace LauncherHotupdate.Core
 
                         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                         callBack?.Invoke($"d{file.Path}");
-                        using var response = await getResponseAsync(file, ct);
-                        response.EnsureSuccessStatusCode();
-                        await WriteFileAsync(response, target, file, buffer, Advance, ct);
-                        Interlocked.Increment(ref _transfers);
+                        if (await DownloadFileAsync(localPath, target, file, buffer, Advance, getResponseAsync, ct))
+                            Interlocked.Increment(ref _transfers);
                     }
                 }
                 catch
@@ -280,42 +283,6 @@ namespace LauncherHotupdate.Core
             ct.ThrowIfCancellationRequested();
             progress?.Report(100);
             callBack?.Invoke("c");
-        }
-
-        private static async Task WriteFileAsync(HttpResponseMessage response, string target, Manifest.FileEntry file,
-            byte[] buffer, Action<long> advance, CancellationToken token)
-        {
-            var temp = Path.Combine(Path.GetDirectoryName(target)!, Path.GetRandomFileName() + ".tmp");
-            try
-            {
-                using var stream = await response.Content.ReadAsStreamAsync();
-                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                long size = 0;
-                await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, true))
-                {
-                    int count;
-                    while ((count = await stream.ReadAsync(buffer.AsMemory(0, BufferSize), token)) > 0)
-                    {
-                        size += count;
-                        if (size > file.Size)
-                            throw new InvalidDataException($"下载文件超过清单大小：{file.Path}");
-                        hash.AppendData(buffer, 0, count);
-                        await output.WriteAsync(buffer.AsMemory(0, count), token);
-                        advance(count);
-                    }
-                }
-
-                token.ThrowIfCancellationRequested();
-                if (size != file.Size || !string.Equals(ManifestGenerator.FormatHash(hash.GetHashAndReset()), file.Hash, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException($"下载文件大小或 SHA-256 校验失败：{file.Path}");
-
-                await MoveToTargetFileAsync(temp, target, token).ConfigureAwait(false);
-            }
-            catch
-            {
-                File.Delete(temp);
-                throw;
-            }
         }
 
         #endregion

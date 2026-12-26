@@ -592,6 +592,96 @@ public class DownloadTests : IDisposable
         finally { folder.Delete(true); }
     }
 
+    [Theory]
+    [InlineData(false, "resume")]
+    [InlineData(true, "resume")]
+    [InlineData(true, "legacy")]
+    [InlineData(false, "bad-range")]
+    [InlineData(true, "416")]
+    [InlineData(false, "corrupt")]
+    [InlineData(true, "changed")]
+    public async Task InterruptedDownloadResumesOnlyMatchingContent(bool useCdn, string mode)
+    {
+        var data = "updated contents"u8.ToArray();
+        var file = Entry("app.exe", data);
+        var target = Path.Combine(_root.FullName, file.Path);
+        File.WriteAllText(target, "old");
+        var calls = 0;
+        using var client = new HttpClient(new Handler(async (request, token) =>
+        {
+            calls++;
+            long start = calls == 2 && mode != "changed" ? 4 : 0;
+            if (useCdn)
+            {
+                Assert.Equal(HttpMethod.Get, request.Method);
+                if (start == 0) Assert.Null(request.Headers.Range);
+                else Assert.Equal(start, Assert.Single(request.Headers.Range!.Ranges).From);
+            }
+            else
+            {
+                var body = await request.Content!.ReadAsStringAsync(token);
+                Assert.Contains($"name=offset\r\n\r\n{start}\r\n", body);
+                Assert.Contains("name=version\r\n\r\n20261225-120000", body);
+            }
+
+            if (calls == 1)
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new InterruptedStream(data)) };
+            if (start == 0 || mode == "legacy") return Response(data);
+            if (mode == "416") return new HttpResponseMessage(HttpStatusCode.RequestedRangeNotSatisfiable);
+            var response = Response(data[4..]);
+            response.StatusCode = HttpStatusCode.PartialContent;
+            response.Content.Headers.ContentRange = new System.Net.Http.Headers.ContentRangeHeaderValue(
+                mode == "bad-range" ? 3 : start, data.Length - 1, data.Length);
+            return response;
+        }));
+
+        async Task Download(Recorder reports)
+        {
+            using var downloader = new LauncherDownloader(client);
+            if (useCdn)
+                await downloader.DownloadFilesFromStaticAsync(Endpoint, "app", _root.FullName, [file], reports);
+            else
+                await downloader.DownloadFilesAsync(Endpoint, "app", _root.FullName, [file], reports, version: "20261225-120000");
+        }
+
+        await Assert.ThrowsAsync<IOException>(() => Download(new Recorder()));
+        Assert.Equal("old", File.ReadAllText(target));
+        var part = Assert.Single(_root.GetFiles("*.part", SearchOption.AllDirectories));
+        Assert.Equal(data[..4], File.ReadAllBytes(part.FullName));
+        if (mode == "corrupt") File.WriteAllText(part.FullName, "xxxx");
+        if (mode == "changed")
+        {
+            data[0]++;
+            file = Entry("app.exe", data);
+        }
+
+        var reports = new Recorder();
+        await Download(reports);
+        Assert.Equal(mode is "bad-range" or "416" or "corrupt" ? 3 : 2, calls);
+        Assert.Equal(data, File.ReadAllBytes(target));
+        Assert.Equal(100, reports.Values.Last());
+        Assert.Equal(reports.Values.Distinct().Order(), reports.Values);
+        if (mode != "changed") Assert.False(File.Exists(part.FullName));
+    }
+
+    private sealed class InterruptedStream(byte[] data) : MemoryStream(data)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => Position == 0 ? base.ReadAsync(buffer[..4], cancellationToken) : throw new IOException("Interrupted");
+    }
+
+    [Fact]
+    public void PartialDownloadCacheIsExcludedFromPublishedFiles()
+    {
+        var cache = _root.CreateSubdirectory(".nhlauncher.parts");
+        File.WriteAllText(Path.Combine(cache.FullName, "cache.part"), "unfinished");
+        File.WriteAllText(Path.Combine(_root.FullName, "app.exe"), "ok");
+        var manifest = ManifestGenerator.GenerateManifest(_root.FullName, Path.Combine(_root.FullName, "manifest.json"));
+        Assert.Equal("app.exe", Assert.Single(manifest.Files).Path);
+        manifest.Files.Add(Entry(".NHLauncher.parts/cache.part", []));
+        Assert.False(manifest.IsUsable());
+    }
+
     private static LauncherSetting TestProject()
     {
         var settings = LauncherSetting.CreateInstance();

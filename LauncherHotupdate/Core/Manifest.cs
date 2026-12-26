@@ -35,6 +35,7 @@ namespace LauncherHotupdate.Core
                (TryParseVersion(MinimumVersion, out _) && string.CompareOrdinal(MinimumVersion, Version) <= 0)) &&
                Files != null && Files.Count > 0 &&
                Files.TrueForAll(file => file != null && LauncherSetting.IsRelativePath(file.Path?.Replace('\\', '/') ?? "") &&
+                   !LauncherDownloader.IsPartialPath(file.Path!) &&
                    !string.Equals(file.Path, LauncherSetting.PendingName, StringComparison.OrdinalIgnoreCase) &&
                    file.Size >= 0 && file.Hash?.Length == 64 && IsDigest(file.Hash));
 

@@ -23,6 +23,7 @@ namespace LauncherHotupdate.Core
             {
                 if (string.Equals(Path.GetFullPath(file), outputPath, comparison)) continue;
                 var relativePath = Path.GetRelativePath(folderPath, file).Replace("\\", "/");
+                if (LauncherDownloader.IsPartialPath(relativePath)) continue;
 
                 manifest.Files.Add(new Manifest.FileEntry
                 {
