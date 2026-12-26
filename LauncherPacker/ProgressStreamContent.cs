@@ -1,52 +1,75 @@
-﻿using LauncherPacker;
-using System;
+﻿using System.Buffers;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
-using System.Threading.Tasks;
+
 namespace LauncherPacker;
+
 public class ProgressStreamContent : HttpContent
 {
+    private static readonly TimeSpan ReportInterval = TimeSpan.FromMilliseconds(100);
     private readonly Stream _stream;
     private readonly long _totalBytes;
     private readonly Action<ProgressArgs> _onProgress;
     private readonly int _bufferSize;
 
-    public ProgressStreamContent(Stream stream, Action<ProgressArgs> onProgress, int bufferSize = 4096)
+    public ProgressStreamContent(Stream stream, Action<ProgressArgs> onProgress, int bufferSize = 64 * 1024)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferSize);
         _stream = stream;
-        _totalBytes = stream.Length;
+        _totalBytes = stream.Length - stream.Position;
         _onProgress = onProgress;
         _bufferSize = bufferSize;
     }
 
-    protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        => SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+    protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken token)
     {
-        var buffer = new byte[_bufferSize];
+        token.ThrowIfCancellationRequested();
+        Report(0);
+        if (_totalBytes == 0) return;
+
+        var buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
         long uploaded = 0;
-
-        // 初始化进度 (0%)
-        _onProgress?.Invoke(new ProgressArgs { Transferred = 0, Total = _totalBytes });
-
-        using (_stream)
+        long lastReport = Stopwatch.GetTimestamp();
+        try
         {
-            while (true)
+            while (uploaded < _totalBytes)
             {
-                int length = await _stream.ReadAsync(buffer, 0, buffer.Length);
-                if (length <= 0) break;
+                var count = (int)Math.Min(_totalBytes - uploaded, _bufferSize);
+                int read = await _stream.ReadAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                if (read == 0) throw new EndOfStreamException("上传文件已被截短，请重新生成清单。");
 
-                uploaded += length;
-                await stream.WriteAsync(buffer, 0, length);
-
-                // 核心：每读取一次缓冲区，就通知一次 UI
-                _onProgress?.Invoke(new ProgressArgs { Transferred = uploaded, Total = _totalBytes });
+                await stream.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+                uploaded += read;
+                if (uploaded == _totalBytes || Stopwatch.GetElapsedTime(lastReport) >= ReportInterval)
+                {
+                    Report(uploaded);
+                    lastReport = Stopwatch.GetTimestamp();
+                }
             }
         }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
+
+    private void Report(long bytes)
+        => _onProgress(new ProgressArgs { Transferred = bytes, Total = _totalBytes });
 
     protected override bool TryComputeLength(out long length)
     {
         length = _totalBytes;
         return true;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _stream.Dispose();
+        base.Dispose(disposing);
     }
 }
