@@ -66,12 +66,19 @@ namespace NHLauncher
                 return;
             }
 
+            if (_mainViewModel.UninstallPromptVisible)
+            {
+                ValidationMessage.Text = "请先完成或取消卸载。";
+                return;
+            }
+
             var newWrapper = new LauncherSettingWrapper(
                 _mainViewModel.SelectSetting,
                 _mainViewModel.DeleteSetting,
                 _mainViewModel.ModifySetting,
                 _mainViewModel.RepairSetting,
                 _mainViewModel.OpenFolder,
+                _mainViewModel.RequestUninstall,
                 _setting);
 
             if (_currentWrapper != null)

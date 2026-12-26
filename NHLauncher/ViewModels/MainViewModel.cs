@@ -35,6 +35,14 @@ namespace NHLauncher.ViewModels
         [ObservableProperty] private string downloadText = "开始下载";
         [ObservableProperty] private int currentSettingIndex = -1;
         [ObservableProperty] private bool downloading;
+        [ObservableProperty] private bool uninstalling;
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(UninstallPromptVisible), nameof(UninstallDescription))]
+        private LauncherSettingWrapper? pendingUninstall;
+        public bool UninstallPromptVisible => PendingUninstall != null;
+        public string UninstallDescription => PendingUninstall is { } item
+            ? $"确认卸载 {item.ProjectId}？{Environment.NewLine}{item.Setting.LocalPath}"
+            : string.Empty;
         [ObservableProperty] private bool cancelPending;
         [ObservableProperty] private string? title = "NHLauncher";
         [ObservableProperty] private bool hasListing;
@@ -77,7 +85,7 @@ namespace NHLauncher.ViewModels
         }
 
         private IEnumerable<LauncherSettingWrapper> ConvertSetting(List<LauncherSetting> settings)
-            => settings.ConvertAll(x => new LauncherSettingWrapper(SelectSetting, DeleteSetting, ModifySetting, RepairSetting, OpenFolder, x));
+            => settings.ConvertAll(x => new LauncherSettingWrapper(SelectSetting, DeleteSetting, ModifySetting, RepairSetting, OpenFolder, RequestUninstall, x));
 
         private bool TryGetCurrentSetting(out LauncherSettingWrapper setting)
         {
@@ -118,6 +126,63 @@ namespace NHLauncher.ViewModels
             if (CurrentSettingIndex == index) RefreshSelectedProject();
             else CurrentSettingIndex = index;
             LogMessages.Add($"已移除 {projectId} 的快捷方式，安装文件和存档已保留。");
+        }
+
+        public void RequestUninstall(string projectId)
+        {
+            if (Downloading || Redeeming || UninstallPromptVisible) return;
+            var item = Settings.FirstOrDefault(x => x.ProjectId == projectId);
+            if (item == null) return;
+            if (!item.Setting.TryGetLocalPath(out _) || !File.Exists(item.Setting.ManifestFile))
+            {
+                OnError?.Invoke("未找到安装清单，无法确认哪些文件属于此应用。已保留全部文件。");
+                return;
+            }
+            PendingUninstall = item;
+        }
+
+        public void CancelUninstall()
+        {
+            if (!Uninstalling) PendingUninstall = null;
+        }
+
+        public async Task ConfirmUninstall()
+        {
+            var item = PendingUninstall;
+            if (item == null || Uninstalling) return;
+            try
+            {
+                if (!Settings.Contains(item) || Downloading || Redeeming)
+                {
+                    OnError?.Invoke("应用状态已更改，请重新确认卸载。");
+                    return;
+                }
+                if (Settings.Any(x => x != item && item.Setting.SharesInstallationFolderWith(x.Setting)))
+                {
+                    OnError?.Invoke("安装目录与其他应用重叠，已取消卸载。");
+                    return;
+                }
+
+                Uninstalling = true;
+                if (IsSelected(item)) ++_checkVersion;
+                using var updater = new LauncherUpdater(item.Setting, manager);
+                var removed = await Task.Run(updater.Uninstall);
+                LogMessages.Add($"已卸载 {item.ProjectId}，移除 {removed} 个原始文件。新增和修改过的文件已保留。");
+            }
+            catch (Exception ex)
+            {
+                OnError?.Invoke($"卸载未完成。{ex.Message}");
+            }
+            finally
+            {
+                if (Uninstalling && Settings.Contains(item))
+                {
+                    item.RefreshIcon(force: true);
+                    if (IsSelected(item)) RefreshSelectedProject();
+                }
+                Uninstalling = false;
+                PendingUninstall = null;
+            }
         }
 
         public void ModifySetting(string projectId)
@@ -162,7 +227,7 @@ namespace NHLauncher.ViewModels
                     LogMessages.Add($"获取项目列表失败：{error}");
                     return;
                 }
-                if (!Downloading) MergeProjects(projects, account);
+                if (!Downloading && !Uninstalling) MergeProjects(projects, account);
             }
             catch (Exception ex)
             {
@@ -182,7 +247,7 @@ namespace NHLauncher.ViewModels
         public Task RepairSetting(string projectId)
         {
             var setting = Settings.FirstOrDefault(x => x.ProjectId == projectId);
-            if (setting == null || Downloading) return Task.CompletedTask;
+            if (setting == null || Downloading || UninstallPromptVisible) return Task.CompletedTask;
             LogMessages.Add("开始修复应用...");
             return DownloadAsync(setting, full: true, repair: true);
         }
@@ -227,7 +292,7 @@ namespace NHLauncher.ViewModels
 
         public async Task LauncherButtonCommand()
         {
-            if (Downloading || !TryGetCurrentSetting(out var current)) return;
+            if (Downloading || UninstallPromptVisible || !TryGetCurrentSetting(out var current)) return;
             if (current.Setting.InstallationPending || CurrentButtonState != LauncherButtonState.Launch)
             {
                 await DownloadAsync(current, full: CurrentButtonState == LauncherButtonState.Download);
@@ -579,8 +644,10 @@ namespace NHLauncher.ViewModels
         public ICommand ModifyCommand { get; }
         public ICommand RepairCommand { get; }
         public ICommand OpenFolderCommand { get; }
+        public ICommand UninstallCommand { get; }
 
-        public LauncherSettingWrapper(Action<string> select, Action<string> delete, Action<string> modify, Func<string, Task> repair, Action<string> openFolder, LauncherSetting setting)
+        public LauncherSettingWrapper(Action<string> select, Action<string> delete, Action<string> modify, Func<string, Task> repair,
+            Action<string> openFolder, Action<string> uninstall, LauncherSetting setting)
         {
             Setting = setting;
             SelectCommand = new RelayCommand(() => select?.Invoke(setting.ProjectId));
@@ -588,6 +655,7 @@ namespace NHLauncher.ViewModels
             ModifyCommand = new RelayCommand(() => modify?.Invoke(setting.ProjectId));
             RepairCommand = new AsyncRelayCommand(() => repair(setting.ProjectId));
             OpenFolderCommand = new RelayCommand(() => openFolder?.Invoke(setting.ProjectId));
+            UninstallCommand = new RelayCommand(() => uninstall(setting.ProjectId));
         }
     }
 }
