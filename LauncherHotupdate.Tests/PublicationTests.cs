@@ -260,6 +260,22 @@ public class PublicationTests : IDisposable
         Assert.IsType<OkObjectResult>(await Call("redeem", apiKey: null, code: next));
     }
 
+    [Fact]
+    public async Task ManagementOverviewRequiresAdminAndDoesNotDiscloseCodesOrUsers()
+    {
+        _db.Projects.Add(new Launcher.Shared.Project { ProjectName = "Game", TargetPath = Target });
+        await SignIn();
+        Assert.IsType<UnauthorizedObjectResult>(await Call("overview", apiKey: null));
+        await Call("issuecode", days: 3);
+        var response = Assert.IsType<OkObjectResult>(await Call("overview"));
+        var overview = JsonSerializer.SerializeToElement(response.Value);
+        Assert.Equal(1, overview.GetProperty("accounts").GetInt32());
+        Assert.Equal(1, overview.GetProperty("pending").GetInt32());
+        Assert.Equal(1, overview.GetProperty("projects").GetArrayLength());
+        Assert.DoesNotContain("reader", overview.GetRawText());
+        Assert.DoesNotContain((await _db.ProjectGrants.SingleAsync()).CodeDigest!, overview.GetRawText());
+    }
+
     private static async Task<Manifest?> ReadResponse(string json)
     {
         using var client = new HttpClient(new ResponseHandler(json));

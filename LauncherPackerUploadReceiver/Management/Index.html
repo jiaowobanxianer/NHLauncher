@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NHLauncher · 分发管理</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#192c39;--sub:#536778;--line:#d8e1e5;--brand:#05695e}
+body{margin:0;background:#f3f6f7;color:var(--ink);font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+header{border-bottom:1px solid var(--line);background:white}
+nav,main{width:min(1120px,92%);margin:auto}
+nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+nav{min-height:70px}
+nav strong{font-size:19px;letter-spacing:-.4px}
+.logo{font:bold 19px/34px Arial;background:var(--brand);color:white;border-radius:10px;width:34px;text-align:center}
+nav span,.sub,small{color:var(--sub)}
+.end{margin-left:auto}
+h1,h2,h3{line-height:1.35;margin:0}
+h1{font-size:26px;letter-spacing:-.6px}
+h2{font-size:19px}
+h3{font-size:15px}
+main{padding:30px 0}
+.card{border:1px solid var(--line);background:white;border-radius:14px;padding:22px}
+button,input,textarea{font:inherit;border:1px solid #cbd7dd;border-radius:8px;background:white;color:var(--ink);min-height:40px;padding:8px 13px}
+button{cursor:pointer;font-weight:600}
+button:disabled{opacity:.54;cursor:default}
+button:not(:disabled):hover{border-color:var(--brand);background:#eaf6f4}
+:focus-visible{outline:3px solid #96dacf;outline-offset:2px}
+button.primary{background:var(--brand);color:white;border-color:var(--brand)}
+button.primary:hover:not(:disabled){background:#04554c}
+.danger,.error{color:#ac3035}
+#login{max-width:438px;margin:10vh auto;padding:34px}
+label{display:grid;gap:7px;color:var(--sub);font-weight:500}
+input,textarea{width:100%;font-weight:400;min-width:0}
+#login button,#search,#login label{margin-top:18px;width:100%}
+#stats{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:21px 0}
+#stats div{padding:14px 20px}
+#stats strong{font-size:26px;display:block;font-variant-numeric:tabular-nums}
+.layout{display:grid;grid-template-columns:minmax(240px,30%) minmax(0,1fr);gap:18px;align-items:start}
+#projects{display:grid;gap:6px;margin-top:15px;max-height:56vh;overflow:auto;padding:3px}
+#projects button{text-align:left;border-color:transparent;overflow-wrap:anywhere}
+#projects button[aria-current=true]{background:#e3f3f0;color:#035a52;border-color:#a8d8d1}
+#projects small{display:block;font-weight:400}
+#target{overflow-wrap:anywhere}
+.fields{display:grid;gap:14px;grid-template-columns:1.5fr 1fr;margin:14px 0}
+section+section{margin-top:22px;border-top:1px solid #e1e9ec;padding-top:20px}
+#alert,#loginError{overflow-wrap:anywhere;margin-top:8px}
+#alert:not(:empty){padding:9px 15px;background:white;border-left:4px solid var(--brand)}
+#alert.error:not(:empty){border-color:#ac3035}
+#issueResult{margin-top:16px;background:#eff9f7;padding:12px;border-radius:9px}
+#code{font:14px/1.5 Consolas,monospace}
+#versions{max-height:250px;overflow:auto}
+#versions .row{border-top:1px solid #eff2f3;padding:9px 0;font-variant-numeric:tabular-nums}
+.badge{display:inline-block;background:#e8f4f1;color:var(--brand);border-radius:99px;padding:3px 10px;font-size:12px}
+[hidden]{display:none!important}
+@media(max-width:740px){.layout,.fields{grid-template-columns:1fr}#stats{grid-template-columns:repeat(2,1fr)}#stats div{padding:11px 15px}#projects{max-height:200px}.card{padding:16px}nav{gap:7px}nav span{display:none}#login{margin-top:3vh;padding:20px}}
+</style>
+</head>
+<body>
+<header><nav><div class="logo">N</div><strong>NHLauncher</strong><span>分发管理</span><button id="lock" class="end" hidden>锁定页面</button></nav></header>
+<main>
+<form id="login" class="card" autocomplete="off">
+<h1>本机分发管理</h1>
+<p class="sub">管理应用版本、账号授权和兑换码。</p>
+<label>管理密钥<input id="key" type="password" required autocomplete="off" placeholder="输入服务端管理密钥"></label>
+<div class="error" id="loginError" role="alert"></div>
+<button class="primary">进入管理</button>
+</form>
+<div id="dashboard" hidden>
+<div class="row"><h1>应用分发</h1><button id="reload" class="end">刷新数据</button></div>
+<div id="alert" role="status"></div>
+<div id="stats"></div>
+<div class="layout">
+<aside class="card"><h2>项目与渠道</h2>
+<input id="search" type="search" aria-label="筛选项目" placeholder="按名称或路径筛选">
+<div id="projects"></div></aside>
+<div id="detail" class="card" hidden>
+<section>
+<div class="row"><h2 id="title"></h2><span class="badge" id="access"></span><button class="end" id="toggle"></button></div>
+<div class="sub" id="target"></div>
+</section>
+<section>
+<h3>授权与兑换</h3>
+<div class="fields">
+<label>账号<input id="user" autocomplete="off" placeholder="生成兑换码时可留空"></label>
+<label>有效天数<input type="number" min="1" max="3650" step="1" id="days" placeholder="留空为永久"></label>
+</div>
+<div class="row"><button class="primary" id="grant">授权</button><button id="revoke" class="danger">撤销授权</button><button id="issue" class="end">生成兑换码</button></div>
+<div id="issueResult" hidden><label>仅显示一次，请妥善保存<input id="code" readonly></label></div>
+</section>
+<section>
+<div class="row"><h3>版本历史</h3><span id="current" class="sub end"></span></div>
+<div id="versions"></div>
+</section>
+</div>
+</div>
+</div>
+</main>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+let key='', state, project, busy=false
+function node(name,text,cls='') {
+    const el=document.createElement(name)
+    el.textContent=text
+    el.className=cls
+    return el
+}
+async function api(cmd,fields={}) {
+    const body=new URLSearchParams({cmd,apiKey:key,...fields})
+    const result=await fetch('./HotUpdate',{method:'POST',body,cache:'no-store',signal:AbortSignal.timeout(20000)})
+    const text=await result.text()
+    if (!result.ok) throw new Error(result.status===401?'管理密钥无效，请重新输入。':(text.slice(0,160)||'请求失败'))
+    return JSON.parse(text)
+}
+function notify(text='',error=false) {
+    $('alert').className=error?'error':''
+    $('alert').textContent=text
+}
+async function run(action) {
+    if(busy)return
+    busy=true
+    $('dashboard').inert=true
+    $('login').inert=true
+    $('loginError').textContent=''
+    notify()
+    try {await action()}
+    catch(e) {
+        const msg=e instanceof TypeError||e.name==='TimeoutError'?'请求未确认，请先刷新状态。':e.message
+        if($('dashboard').hidden){key=''; $('loginError').textContent=msg}
+        else notify(msg,true)
+    } finally {
+        busy=false
+        $('dashboard').inert=false
+        $('login').inert=false
+    }
+}
+function clearCode() {
+    $('code').value=''
+    $('issueResult').hidden=true
+}
+function renderStats() {
+    $('stats').replaceChildren()
+    for(const [label,value] of [['应用渠道',state.projects.length],['注册账号',state.accounts],['有效限时授权',state.trials],['待兑换',state.pending],['已兑换',state.redeemed]]) {
+        const item=node('div','','card')
+        item.append(node('span',label,'sub'),node('strong',value))
+        $('stats').append(item)
+    }
+}
+function renderList(){
+    const query=$('search').value.trim().toLowerCase()
+    $('projects').replaceChildren()
+    for(const item of state.projects.filter(p=>(p.projectName+' '+p.targetPath).toLowerCase().includes(query))){
+        const btn=node('button',item.projectName)
+        btn.append(node('small',item.targetPath))
+        btn.setAttribute('aria-current',String(item.id===project?.id))
+        btn.onclick=()=>run(()=>choose(item))
+        $('projects').append(btn)
+    }
+    if(!$('projects').children.length)$('projects').append(node('p',state.projects.length?'没有匹配的项目':'尚未发布项目','sub'))
+}
+async function choose(item) {
+    project=item
+    renderList()
+    clearCode()
+    $('detail').hidden=!project
+    if(!project)return
+    $('title').textContent=project.projectName
+    $('target').textContent=project.targetPath
+    $('access').textContent=project.isFreeAccess?'免费':'需授权'
+    $('toggle').textContent=project.isFreeAccess?'设为需授权':'设为免费'
+    $('issue').disabled=project.isFreeAccess
+    $('versions').replaceChildren()
+    $('current').textContent=''
+    const data=await api('releases',{targetPath:project.targetPath})
+    $('current').textContent='当前版本  '+data.currentVersion
+    if(!data.versions.length)$('versions').append(node('p','尚无历史版本','sub'))
+    for(const version of data.versions) {
+        const row=node('div',version,'row')
+        const btn=node('button','恢复此版本','end')
+        btn.onclick=()=>run(async()=>{
+            if(!confirm('将 '+project.targetPath+' 恢复到 '+version+' 的内容并发布新版本？'))return
+            const reply=await api('rollback',{targetPath:project.targetPath,version,currentVersion:data.currentVersion})
+            await choose(project)
+            notify('已恢复，新版本为 '+reply.currentVersion)
+        })
+        row.append(btn)
+        $('versions').append(row)
+    }
+}
+async function refresh(){
+    state=await api('overview')
+    $('login').hidden=true
+    $('dashboard').hidden=$('lock').hidden=false
+    renderStats()
+    await choose(state.projects.find(x=>x.id===project?.id)||state.projects[0])
+}
+$('login').onsubmit=e=>{
+    e.preventDefault()
+    key=$('key').value.trim()
+    $('key').value=''
+    run(refresh)
+}
+$('lock').onclick=()=>{ key='';clearCode();location.reload() }
+$('reload').onclick=()=>run(refresh)
+$('search').oninput=renderList
+$('toggle').onclick=()=>run(async()=>{
+    if(!confirm('确认将 '+project.targetPath+' '+$('toggle').textContent+'？'))return
+    await api('setaccess',{targetPath:project.targetPath,isFree:String(!project.isFreeAccess)})
+    await refresh()
+    notify('已更新访问设置。')
+})
+function duration(){
+    if(!$('days').validity.valid)throw new Error('请输入 1 到 3650 之间的整数，或留空为永久。')
+    return $('days').value
+}
+for(const [id,cmd] of [['grant','givepower'],['revoke','revokepower']]){
+    $(id).onclick=()=>run(async()=>{
+        const userName=$('user').value.trim()
+        if(!userName)throw new Error('请填写账号。')
+        const projectNames=project.targetPath
+        if(id==='revoke'&&!confirm('撤销 '+userName+' 对 '+projectNames+' 的授权？免费项目仍可访问。'))return
+        await api(cmd,{userName,projectNames,days:id==='grant'?duration():''})
+        await refresh()
+        notify(id==='grant'?'已为 '+userName+' 授权。':'已撤销 '+userName+' 的授权。')
+    })
+}
+$('issue').onclick=()=>run(async()=>{
+    clearCode()
+    const days=duration()
+    const response=await api('issuecode',{targetPath:project.targetPath,days})
+    $('code').value=response.code
+    $('issueResult').hidden=false
+    state.pending++
+    renderStats()
+    notify('已生成 '+(days?days+' 天':'永久')+' 授权的兑换码。')
+})
+</script>
+</body>
+</html>

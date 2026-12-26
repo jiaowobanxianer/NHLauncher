@@ -54,6 +54,8 @@ namespace LauncherPakcerUploadReceiver
 
 
             app.MapControllers();
+            if (builder.Configuration.GetValue<bool>("Management:Enabled"))
+                app.MapLauncherManagement();
             var hostUrls = builder.Configuration.GetSection("HostSettings")["Urls"];
             if (!string.IsNullOrWhiteSpace(hostUrls))
             {

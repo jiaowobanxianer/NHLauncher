@@ -312,6 +312,12 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 
 现有 GitHub Actions 在推送 `v*` 标签时构建 Release，生成 Windows 启动器、Windows 发布工具，以及 Windows/Linux 服务端压缩包并创建 Release。该流程同样未单独构建更新器，发布前应检查随包更新程序。
 
+## 本机分发管理
+
+管理页面默认关闭。设置服务端环境变量 `Management__Enabled=true` 后重启服务，从本机访问服务地址的 `/manage`，输入当前管理密钥。请勿将此路径通过反向代理公开。管理密钥仅用于当前页面会话，锁定后清除。
+
+页面可查看项目、账号和授权统计，按项目及渠道授权、撤权、切换免费状态、生成兑换码、查看版本并确认回滚。只有受限项目需要兑换码，生成后仅显示一次，使用者在客户端登录后点击“兑换”。授权从兑换成功时开始计时。到期与撤销限制在线访问，不删除用户文件。
+
 ## API 概览
 
 所有操作均提交到 `POST /HotUpdate`，通过表单字段 `cmd` 区分；文件上传使用 `multipart/form-data`。
@@ -323,6 +329,7 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 | `logout` | 删除当前会话 | 当前 Cookie（如有） |
 | `verify` | 验证会话 | 有效 Cookie |
 | `getprojects` | 获取免费及显式获授权的项目 | 有效 Cookie |
+| `overview` | 项目与账号、试用和兑换统计 | 管理 `apiKey` |
 | `setaccess` | 按完整项目路径调整免费状态，`isFree` 传 true 或 false | 管理 `apiKey` |
 | `givepower` | 授予项目权限，`days` 可填 1 到 3650，留空为永久。已有永久授权不会自动缩短 | 管理 `apiKey` |
 | `revokepower` | 撤销用户的显式授权，免费项目仍可访问 | 管理 `apiKey` |

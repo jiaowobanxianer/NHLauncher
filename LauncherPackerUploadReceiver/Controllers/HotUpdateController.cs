@@ -51,6 +51,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 "givepower" => await ChangeAccessAsync(userName, projectNames, apiKey, grant: true, days),
                 "revokepower" => await ChangeAccessAsync(userName, projectNames, apiKey, grant: false),
                 "issuecode" => await IssueCodeAsync(apiKey, targetPath, days),
+                "overview" => await OverviewAsync(apiKey),
                 "redeem" => await RedeemAsync(code),
                 "getmanifest" => await GetProjectManifestAsync(targetPath ?? "", apiKey ?? ""),
                 "upload" => await UploadAsync(targetPath ?? "", files, apiKey, isFree ?? ""),
@@ -175,6 +176,20 @@ namespace LauncherPakcerUploadReceiver.Controllers
         private IQueryable<ProjectGrant> ActiveGrants(int userId, DateTime now)
             => _db.ProjectGrants.Where(g => g.UserId == userId && g.RevokedUtc == null &&
                 (g.ExpiresUtc == null || g.ExpiresUtc > now));
+
+        private async Task<IActionResult> OverviewAsync(string? apiKey)
+        {
+            if (string.IsNullOrWhiteSpace(_apiKey) || apiKey != _apiKey) return Unauthorized("管理密钥无效");
+            var now = DateTime.UtcNow;
+            var projects = await _db.Projects.AsNoTracking().OrderBy(x => x.ProjectName).ThenBy(x => x.TargetPath)
+                .Select(x => new { x.Id, x.ProjectName, x.TargetPath, x.IsFreeAccess }).ToListAsync();
+            var accounts = await _db.Users.CountAsync();
+            var trials = await _db.ProjectGrants.CountAsync(g => g.UserId != null && g.RevokedUtc == null && g.ExpiresUtc > now);
+            var redeemed = await _db.ProjectGrants.CountAsync(g => g.UserId != null && g.CodeDigest != null);
+            var pending = await _db.ProjectGrants.CountAsync(g => g.UserId == null && g.CodeDigest != null && g.RevokedUtc == null);
+            Response.Headers.CacheControl = "no-store";
+            return Ok(new { accounts, trials, redeemed, pending, projects });
+        }
 
         private static string CodeDigest(string code)
             => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(code)));
