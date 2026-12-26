@@ -1,4 +1,4 @@
-using Avalonia;
+ï»¿using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 using LauncherHotupdate.Core;
@@ -36,7 +36,7 @@ namespace NHLauncher
             _mainViewModel = vm;
             _currentWrapper = current;
 
-            // ¸´ÖÆ¾ÉÅäÖÃÄÚÈİ
+            // å¤åˆ¶æ—§é…ç½®å†…å®¹
             CopySetting(current.Setting, _setting);
 
             ViewModel = new CreateNewProfileViewModel(_setting);
@@ -44,7 +44,7 @@ namespace NHLauncher
         }
 
         /// <summary>
-        /// ´Ó source ¸´ÖÆµ½ target¡£
+        /// ä» source å¤åˆ¶åˆ° targetã€‚
         /// </summary>
         private static void CopySetting(LauncherSetting source, LauncherSetting target)
         {
@@ -54,14 +54,21 @@ namespace NHLauncher
             target.ServerBaseUrl = source.ServerBaseUrl;
             target.UseCdn = source.UseCdn;
             target.API = source.API;
+            target.RemotePath = source.RemotePath;
         }
 
         private void SaveButton_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
         {
-            // ¼ì²éÏîÄ¿ ID ÊÇ·ñ³åÍ»
-            if (_currentWrapper == null && _settings.Any(x => x.Setting.ProjectId == _setting.ProjectId))
+            // æ£€æŸ¥é¡¹ç›® ID æ˜¯å¦å†²çª
+            if (_settings.Any(x => x != _currentWrapper && x.Setting.ProjectId == _setting.ProjectId))
             {
-                _mainViewModel?.LogMessages.Add("´æÔÚÏàÍ¬µÄÏîÄ¿ID£¬ÇëĞŞ¸ÄºóÖØÊÔ¡£");
+                ValidationMessage.Text = "é¡¹ç›® ID å·²å­˜åœ¨ï¼Œè¯·æ¢ä¸€ä¸ªåç§°ã€‚";
+                return;
+            }
+
+            if (!_setting.TryGetLocalPath(out _))
+            {
+                ValidationMessage.Text = "è¯·å¡«å†™ç›¸å¯¹ç›®å½•ï¼Œä¾‹å¦‚ MyGame/Winã€‚";
                 return;
             }
 
@@ -75,15 +82,21 @@ namespace NHLauncher
 
             if (_currentWrapper != null)
             {
-                // ĞŞ¸ÄÏÖÓĞÏî£ºÖ±½ÓÌæ»»¶ø·ÇÉ¾³ıÔÙ²åÈë
+                // ä¿®æ”¹ç°æœ‰é¡¹ï¼šç›´æ¥æ›¿æ¢è€Œéåˆ é™¤å†æ’å…¥
                 int index = _settings.IndexOf(_currentWrapper);
                 if (index >= 0)
+                {
                     _settings[index] = newWrapper;
+                    if (_mainViewModel.CurrentSettingIndex == index)
+                        _mainViewModel.RefreshSelectedProject();
+                }
             }
             else
             {
-                // ĞÂÔöÏî
+                // æ–°å¢é¡¹
                 _settings.Add(newWrapper);
+                if (_mainViewModel.CurrentSettingIndex < 0)
+                    _mainViewModel.CurrentSettingIndex = _settings.Count - 1;
             }
 
             SettingHelper.SaveSetting(_settings);

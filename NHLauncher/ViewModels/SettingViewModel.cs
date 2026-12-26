@@ -71,7 +71,7 @@ namespace NHLauncher.ViewModels
                 await updater.UpdateAsync(new Progress<double>(value => DownloadProgress = (int)value));
 
                 Updating = false;
-                File.Copy(Path.Combine(AppContext.BaseDirectory, setting.ManifestFile), localManifestPath, true);
+                File.Copy(setting.ManifestFile, localManifestPath, true);
                 var restartBox = MessageBoxManager.GetMessageBoxStandard(
                     "更新完成",
                     "更新已完成，是否重启程序？",
@@ -85,7 +85,7 @@ namespace NHLauncher.ViewModels
                     string updaterExe = Path.Combine(AppContext.BaseDirectory, "NHLauncher.Updater.exe");
                     if (File.Exists(updaterExe))
                     {
-                        string tempUpdateDir = Path.Combine(AppContext.BaseDirectory, setting.LocalPath);
+                        string tempUpdateDir = setting.LocalPath;
                         string mainExeName = "NHLauncher.Desktop.exe"; // 主程序名字
 
                         Process.Start(new ProcessStartInfo

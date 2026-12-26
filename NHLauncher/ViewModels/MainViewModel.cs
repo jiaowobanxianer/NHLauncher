@@ -91,8 +91,7 @@ namespace NHLauncher.ViewModels
             var item = Settings.FirstOrDefault(x => x.ProjectId == projectId);
             if (item != null)
             {
-                var localPath = Combine(AppContext.BaseDirectory, item!.Setting.LocalPath);
-                if (Directory.Exists(localPath))
+                if (item.Setting.TryGetLocalPath(out var localPath) && Directory.Exists(localPath))
                 {
                     Directory.Delete(localPath, true);
                 }
@@ -118,10 +117,7 @@ namespace NHLauncher.ViewModels
             var setting = Settings.FirstOrDefault(x => x.ProjectId == projectId);
             if (setting != null)
             {
-                var localPath = Combine(AppContext.BaseDirectory, setting.Setting.LocalPath)
-                                .Replace('/', Path.DirectorySeparatorChar)
-                                .Replace('\\', Path.DirectorySeparatorChar);
-                if (Directory.Exists(localPath))
+                if (setting.Setting.TryGetLocalPath(out var localPath) && Directory.Exists(localPath))
                     Process.Start("explorer.exe", localPath);
                 else
                     OnError?.Invoke("应用目录不存在。");
@@ -180,7 +176,11 @@ namespace NHLauncher.ViewModels
         }
 
         partial void OnCurrentSettingIndexChanged(int oldValue, int newValue)
+            => RefreshSelectedProject();
+
+        internal void RefreshSelectedProject()
         {
+            var newValue = CurrentSettingIndex;
             if (Settings.Count > 0 && newValue >= 0 && newValue < Settings.Count)
             {
                 var current = Settings[newValue];
@@ -263,7 +263,7 @@ namespace NHLauncher.ViewModels
             => CurrentSettingIndex >= 0 && CurrentSettingIndex < Settings.Count && Settings[CurrentSettingIndex] == setting;
 
         private static string ExecutablePath(LauncherSettingWrapper setting)
-            => Combine(AppContext.BaseDirectory, setting.Setting.LocalPath, setting.Setting.AppName);
+            => setting.Setting.TryGetLocalPath(out var path) ? Combine(path, setting.Setting.AppName) : string.Empty;
 
         private async Task UpdateButtonState(LauncherSettingWrapper setting, bool manual = false)
         {
@@ -429,7 +429,8 @@ namespace NHLauncher.ViewModels
         {
             get
             {
-                var path = Combine(AppContext.BaseDirectory, Setting.LocalPath, Setting.AppIcon);
+                if (!Setting.TryGetLocalPath(out var localPath)) return ImageHelper.DefaultMap;
+                var path = Combine(localPath, Setting.AppIcon);
                 return ImageHelper.LoadFromFile(path) ?? ImageHelper.DefaultMap;
             }
         }

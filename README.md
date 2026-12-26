@@ -63,7 +63,7 @@ dotnet run --project .\LauncherPacker\LauncherPacker.csproj
 dotnet run --project .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver.csproj --no-launch-profile
 ```
 
-> 启动器的配置文件通常相对于 `AppContext.BaseDirectory`，但应用下载目录 `Games/{RemotePath}` 使用相对路径。调试、发布运行或创建快捷方式时，应使**工作目录与启动器可执行文件所在目录一致**。单纯从仓库根目录使用 `dotnet run`，可能使 `Games` 出现在仓库根目录，而不是构建输出目录。
+> 下载、修复、启动及打开文件夹统一使用启动器可执行文件所在目录下的 `Games/{RemotePath}`。更改快捷方式的工作目录不会改变安装位置。若旧版本曾把应用下载到其他工作目录，请先确认文件位置，升级不会自动移动旧文件。
 
 ## 快速搭建完整更新流程
 
@@ -330,7 +330,7 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 | 无法登录或请求超时 | 服务是否启动；`launcher_endpoint.txt` 是否仍指向默认 `5000`；实际监听端口、代理路径是否一致 |
 | 登录成功但没有项目 | 是否已上传项目，并通过授权功能将项目名称分配给该账户；免费标记不会自动加入项目列表 |
 | 项目文件下载失败 | `API`、`RemotePath`、会话与项目权限是否正确；CDN 模式下是否已另行部署静态服务 |
-| 下载完成后找不到可执行文件 | `AppName` 是否匹配真实文件名，工作目录是否与启动器目录一致 |
+| 下载完成后找不到可执行文件 | 检查 `AppName` 和项目编辑页中的 `Remote Path`，确认文件位于启动器目录下的 `Games/{RemotePath}` |
 | 修改文件后检测不到更新 | 是否重新生成并上传清单，远程版本时间是否晚于本地；可用修复功能检查文件 |
 | 上传失败或返回 413 | 管理密钥、远程路径、服务端写权限，以及应用服务器和反向代理的请求体限制 |
 | 数据库迁移连接到错误实例 | 设计时工厂与 `OnConfiguring` 的后备连接不一定读取 `appsettings.json` |

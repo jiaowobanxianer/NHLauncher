@@ -188,6 +188,19 @@ public class DownloadTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("../other/game.exe")]
+    [InlineData(@"..\other\game.exe")]
+    [InlineData("/game.exe")]
+    public async Task InvalidManifestPathsAreRejectedBeforeFileRequests(string path)
+    {
+        using var client = new HttpClient(new Handler((_, _) => throw new InvalidOperationException()));
+        using var downloader = new LauncherDownloader(client);
+        await Assert.ThrowsAsync<InvalidDataException>(() => downloader.DownloadFilesAsync(
+            Endpoint, "app", _root.FullName, [Entry(path, [])]));
+        Assert.Empty(_root.GetFileSystemInfos());
+    }
+
     private static Manifest.FileEntry Entry(string name, byte[] data)
         => new() { Path = name, Size = data.Length, Hash = Convert.ToHexString(SHA256.HashData(data)) };
 

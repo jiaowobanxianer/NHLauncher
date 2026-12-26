@@ -224,7 +224,10 @@ namespace LauncherHotupdate.Core
                     {
                         ct.ThrowIfCancellationRequested();
                         var file = files[index];
-                        var target = Path.Combine(localPath, file.Path);
+                        var relative = file.Path?.Replace('\\', '/') ?? "";
+                        if (!LauncherSetting.IsRelativePath(relative))
+                            throw new InvalidDataException($"清单中的文件路径无效：{file.Path}");
+                        var target = Path.Combine(localPath, relative);
                         if (ShouldSkipFile(target, file))
                         {
                             Advance(file.Size);

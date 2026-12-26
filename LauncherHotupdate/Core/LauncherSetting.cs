@@ -1,8 +1,7 @@
 ﻿using Newtonsoft.Json;
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Text;
+using System.Linq;
 
 namespace LauncherHotupdate.Core
 {
@@ -46,9 +45,25 @@ namespace LauncherHotupdate.Core
         public string API { get; set; } = "http://Hotupdate.example.com/HotUpdate";
         public string RemotePath { get; set; } = "";
         [JsonIgnore]
-        public string LocalPath => Path.Combine("Games", RemotePath).Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+        public string LocalPath => TryGetLocalPath(out var path)
+            ? path : throw new InvalidOperationException("请为项目配置有效的相对目录 RemotePath。");
         [JsonIgnore]
         public string ManifestFile => Path.Combine(LocalPath, "manifest.json");
+
+        public bool TryGetLocalPath(out string path)
+        {
+            path = string.Empty;
+            var relative = (RemotePath ?? "").Replace('\\', '/').TrimEnd('/');
+            if (!IsRelativePath(relative)) return false;
+
+            path = Path.Combine(AppContext.BaseDirectory, "Games", relative.Replace('/', Path.DirectorySeparatorChar));
+            return true;
+        }
+
+        internal static bool IsRelativePath(string path)
+            => !string.IsNullOrWhiteSpace(path) && !path.Contains(':') &&
+               path.Split('/').All(part => !string.IsNullOrWhiteSpace(part) && part.TrimEnd(' ', '.').Length > 0);
+
         private LauncherSetting() { }
         public static LauncherSetting CreateInstance()
         {

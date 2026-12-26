@@ -92,8 +92,21 @@ namespace NHLauncher.ViewModels
                 }
             }
         }
-        public string LocalPath => _setting.LocalPath;
-        public string ManifestFile => _setting.ManifestFile;
+        public string RemotePath
+        {
+            get => _setting.RemotePath;
+            set
+            {
+                if (value == _setting.RemotePath) return;
+                _setting.RemotePath = value;
+                OnPropertyChanged(nameof(RemotePath));
+                OnPropertyChanged(nameof(LocalPath));
+                OnPropertyChanged(nameof(ManifestFile));
+            }
+        }
+
+        public string LocalPath => _setting.TryGetLocalPath(out var path) ? path : string.Empty;
+        public string ManifestFile => _setting.TryGetLocalPath(out _) ? _setting.ManifestFile : string.Empty;
 
         public LauncherSetting GetUnderlyingSetting() => _setting;
     }
