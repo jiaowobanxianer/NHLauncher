@@ -43,6 +43,11 @@ input,textarea{width:100%;font-weight:400;min-width:0}
 #projects button[aria-current=true]{background:#e3f3f0;color:#035a52;border-color:#a8d8d1}
 #projects small{display:block;font-weight:400}
 #target{overflow-wrap:anywhere}
+#period{border:1px solid #cbd7dd;border-radius:7px;padding:6px 9px;color:var(--ink);background:white;font:inherit}
+#metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;background:#f0f7f6;color:#084b46;border-radius:10px;padding:14px;margin:12px 0 6px}
+#metrics strong{display:block;font-size:23px;line-height:1.25;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#metrics span{font-size:13px}
+#metricError{color:#ac3035}
 summary{cursor:pointer;font-weight:600;font-size:15px}
 #listing label{margin-bottom:9px}
 textarea{resize:vertical}
@@ -82,6 +87,13 @@ section+section{margin-top:22px;border-top:1px solid #e1e9ec;padding-top:20px}
 <section>
 <div class="row"><h2 id="title"></h2><span class="badge" id="access"></span><button class="end" id="toggle"></button></div>
 <div class="sub" id="target"></div>
+</section>
+<section>
+<div class="row"><h3>渠道使用情况</h3><select class="end" id="period" aria-label="统计周期">
+<option value="1">今天</option><option value="7" selected>近 7 天</option><option value="30">近 30 天</option></select></div>
+<div id="metrics" aria-live="polite" hidden></div>
+<div id="metricError" role="status"></div>
+<small>按 UTC 日期汇总。活跃账号按周期去重，离线启动不计入。</small>
 </section>
 <section>
 <details id="listing"><summary>应用资料与公告</summary>
@@ -183,6 +195,23 @@ function renderList(){
     }
     if(!$('projects').children.length)$('projects').append(node('p',state.projects.length?'没有匹配的项目':'尚未发布项目','sub'))
 }
+async function loadMetrics(){
+    $('metricError').textContent=''
+    $('metrics').hidden=true
+    try {
+        const data=await api('metrics',{targetPath:project.targetPath,days:$('period').value})
+        $('metrics').replaceChildren()
+        for(const [label,count] of [['下载完成',data.downloads],['启动次数',data.launches],['活跃账号',data.active]]){
+            const cell=node('div','')
+            cell.append(node('strong',count.toLocaleString('zh-CN')),node('span',label))
+            $('metrics').append(cell)
+        }
+        $('metrics').hidden=false
+    } catch {
+        $('metricError').textContent='暂时无法读取统计。请检查服务是否已升级并刷新。'
+    }
+}
+$('period').onchange=()=>run(loadMetrics)
 async function choose(item) {
     project=item
     renderList()
@@ -196,6 +225,8 @@ async function choose(item) {
     $('access').textContent=project.isFreeAccess?'免费':'需授权'
     $('toggle').textContent=project.isFreeAccess?'设为需授权':'设为免费'
     $('issue').disabled=project.isFreeAccess
+    $('metrics').hidden=true
+    $('metricError').textContent=''
     $('versions').replaceChildren()
     $('current').textContent=''
     $('rolloutPanel').hidden=true
@@ -242,6 +273,7 @@ async function choose(item) {
         row.append(btn)
         $('versions').append(row)
     }
+    await loadMetrics()
 }
 async function refresh(){
     state=await api('overview')

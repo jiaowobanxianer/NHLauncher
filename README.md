@@ -113,7 +113,7 @@ dotnet tool install --global dotnet-ef --version 8.0.25
 dotnet ef database update --project .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver.csproj --startup-project .\LauncherPackerUploadReceiver\LauncherPackerUploadReceiver.csproj
 ```
 
-升级现有服务端时，先备份数据库，再应用 `20261226170146_ProjectGrants` 迁移。新表记录授权开始、到期和撤销时间，旧版永久授权仍可读取。迁移前不要将新版服务接入正式流量。设计时工具从服务端配置或 `ConnectionStrings__DefaultConnection` 环境变量读取连接字符串。
+升级现有服务端时，先备份数据库，依次应用 `20261226170146_ProjectGrants` 和 `20261226181131_ChannelActivity` 迁移。已应用过的迁移无需重复执行。新表分别记录授权和每日渠道使用计数，旧版永久授权仍可读取。迁移前不要将新版服务接入正式流量。设计时工具从服务端配置或 `ConnectionStrings__DefaultConnection` 环境变量读取连接字符串。
 
 之后启动服务端。统一接口为 `POST /HotUpdate`；Development 环境下启用 `/swagger`。
 
@@ -338,6 +338,8 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 
 ## 本机分发管理
 
+“渠道使用情况”可查看今天、近 7 天、近 30 天（含今天，按 UTC 日期）的下载完成次数、启动次数和活跃账号数。一次安装、更新或修复实际下载文件并成功写入清单才计一次。启动次数按在线成功创建应用进程计，活跃账号在整个所选周期去重。离线启动、手动项目及旧启动器不会上报。客户端只提交项目路径和操作类型，服务端按登录账号、项目和日期累加。上报失败不影响使用，不重发，统计可能少于实际发生次数。
+
 管理页面默认关闭。设置服务端环境变量 `Management__Enabled=true` 后重启服务，从本机访问服务地址的 `/manage`，输入当前管理密钥。请勿将此路径通过反向代理公开。管理密钥仅用于当前页面会话，锁定后清除。
 
 页面可查看项目、账号和授权统计，按项目及渠道授权、撤权、切换免费状态、生成兑换码、查看版本并确认回滚。只有受限项目需要兑换码，生成后仅显示一次，使用者在客户端登录后点击“兑换”。授权从兑换成功时开始计时。到期与撤销限制在线访问，不删除用户文件。
@@ -356,6 +358,10 @@ Copy-Item .\publish\updater\NHLauncher.Updater.exe .\publish\launcher\NHLauncher
 | `overview` | 项目与账号、试用和兑换统计 | 管理 `apiKey` |
 | `setlisting` | 更新指定渠道的显示名称、平台、渠道、应用简介和公告。资料独立于程序版本，保存到项目的 `.nh-releases/listing.json` | 管理 `apiKey` |
 | `setaccess` | 按完整项目路径调整免费状态，`isFree` 传 true 或 false | 管理 `apiKey` |
+| `setminimum` | 传 `currentVersion` 和 `required`，设当前版本为启动下限或清除下限 | 管理 `apiKey` |
+| `rollout` | 传 `currentVersion` 和 `rollout`，仅允许扩大比例至 100 | 管理 `apiKey` |
+| `activity` | 按授权项目上报一次 `activity=download` 或 `activity=launch` | 有效 Cookie |
+| `metrics` | 查询指定项目统计，`days` 可选 1、7、30，默认 7 | 管理 `apiKey` |
 | `givepower` | 授予项目权限，`days` 可填 1 到 3650，留空为永久。已有永久授权不会自动缩短 | 管理 `apiKey` |
 | `revokepower` | 撤销用户的显式授权，免费项目仍可访问 | 管理 `apiKey` |
 | `issuecode` | 按项目路径 `targetPath` 生成一次性兑换码，`days` 可指定兑换后的授权天数 | 管理 `apiKey` |
