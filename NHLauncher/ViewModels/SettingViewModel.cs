@@ -13,12 +13,11 @@ namespace NHLauncher.ViewModels
 {
     internal partial class SettingViewModel : ViewModelBase
     {
-        private Window? owner;
-        private LauncherSetting? setting;
+        private readonly Window owner;
         private static readonly string SettingFile = Path.Combine(AppContext.BaseDirectory, "updater.json");
 
         [ObservableProperty]
-        public bool updating;
+        private bool updating;
 
         [ObservableProperty]
         private int downloadProgress;
@@ -30,17 +29,20 @@ namespace NHLauncher.ViewModels
         public async Task CheckUpdateCommand()
         {
             if (Updating) return;
-            if (!File.Exists(SettingFile))
-            {
-                var msgBox = MessageBoxManager.GetMessageBoxStandard("错误", "未找到 updater.json 文件", ButtonEnum.Ok, Icon.Error);
-                await msgBox.ShowAsPopupAsync(owner!);
-                return;
-            }
-
+            Updating = true;
+            DownloadProgress = 0;
             try
             {
+                if (!File.Exists(SettingFile))
+                {
+                    var msgBox = MessageBoxManager.GetMessageBoxStandard("错误", "未找到 updater.json 文件", ButtonEnum.Ok, Icon.Error);
+                    await msgBox.ShowAsPopupAsync(owner);
+                    return;
+                }
+
                 var json = File.ReadAllText(SettingFile);
-                setting = JsonConvert.DeserializeObject<LauncherSetting>(json) ?? LauncherSetting.CreateInstance();
+                var setting = JsonConvert.DeserializeObject<LauncherSetting>(json)
+                    ?? throw new InvalidDataException("updater.json 缺少更新配置。");
 
                 using var manager = new LauncherUpdateManager();
                 using var updater = new LauncherUpdater(setting, manager);
@@ -52,7 +54,7 @@ namespace NHLauncher.ViewModels
                 if (!canUpdate)
                 {
                     var noUpdateBox = MessageBoxManager.GetMessageBoxStandard("提示", "当前已是最新版本。", ButtonEnum.Ok, Icon.Info);
-                    await noUpdateBox.ShowAsPopupAsync(owner!);
+                    await noUpdateBox.ShowAsPopupAsync(owner);
                     return;
                 }
 
@@ -62,23 +64,19 @@ namespace NHLauncher.ViewModels
                     ButtonEnum.YesNo,
                     Icon.Question);
 
-                var res = await resultBox.ShowAsPopupAsync(owner!);
+                var res = await resultBox.ShowAsPopupAsync(owner);
                 if (res != ButtonResult.Yes) return;
 
-                Updating = true;
-                DownloadProgress = 0;
+                // 暂存目录可能来自上次推迟的更新。逐个复核文件，安装清单由独立更新程序复制。
+                await updater.UpdateAllAsync(new Progress<double>(value => DownloadProgress = (int)value));
 
-                await updater.UpdateAsync(new Progress<double>(value => DownloadProgress = (int)value));
-
-                Updating = false;
-                File.Copy(setting.ManifestFile, localManifestPath, true);
                 var restartBox = MessageBoxManager.GetMessageBoxStandard(
-                    "更新完成",
-                    "更新已完成，是否重启程序？",
+                    "下载完成",
+                    "更新文件已准备好，是否立即重启并安装？",
                     ButtonEnum.YesNo,
                     Icon.Info);
 
-                var restartRes = await restartBox.ShowAsPopupAsync(owner!);
+                var restartRes = await restartBox.ShowAsPopupAsync(owner);
 
                 if (restartRes == ButtonResult.Yes)
                 {
@@ -96,34 +94,37 @@ namespace NHLauncher.ViewModels
                             WorkingDirectory = AppContext.BaseDirectory,
                             UseShellExecute = true
                         });
-                        owner?.Close();
+                        owner.Close();
                         Environment.Exit(10086);
                     }
                     else
                     {
                         var missingBox = MessageBoxManager.GetMessageBoxStandard("错误", "找不到 NHLauncher.Updater.exe", ButtonEnum.Ok, Icon.Error);
-                        await missingBox.ShowAsPopupAsync(owner!);
+                        await missingBox.ShowAsPopupAsync(owner);
                     }
                 }
 
             }
             catch (Exception ex)
             {
-                Updating = false;
                 var failBox = MessageBoxManager.GetMessageBoxStandard(
                     "更新失败",
                     $"更新过程中出现错误:\n{ex.Message}\n请稍后重试。",
                     ButtonEnum.Ok,
                     Icon.Error);
 
-                await failBox.ShowAsPopupAsync(owner!);
+                await failBox.ShowAsPopupAsync(owner);
+            }
+            finally
+            {
+                Updating = false;
             }
         }
 
         public void CancelCommand()
         {
             if (Updating) return;
-            owner?.Close();
+            owner.Close();
         }
 
     }
