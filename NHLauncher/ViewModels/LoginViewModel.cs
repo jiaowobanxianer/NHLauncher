@@ -1,12 +1,8 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 using System;
 using Avalonia.Controls;
 using System.Threading.Tasks;
 using LauncherHotupdate.Core;
-using MsBox.Avalonia;
-using MsBox.Avalonia.Enums;
-using Launcher.Shared;
 
 namespace NHLauncher.ViewModels
 {
@@ -16,47 +12,55 @@ namespace NHLauncher.ViewModels
 
         [ObservableProperty] private string? password = "";
         [ObservableProperty] private bool loginInProgress;
+        [ObservableProperty] private string? loginError;
         public ContentControl? owner;
         public Action<string>? OnLoginSuccess { get; set; }
         public Action? OnCancel { get; set; }
         public LauncherUpdateManager? manager;
 
-        public LoginViewModel()
-        {
-        }
-
         public async Task LoginCommand()
         {
-            // 这里你可以替换为真实验证逻辑，比如服务器验证
-            if (string.IsNullOrWhiteSpace(UserName) || string.IsNullOrWhiteSpace(Password))
+            if (LoginInProgress) return;
+            var account = UserName;
+            var secret = Password;
+            if (string.IsNullOrWhiteSpace(account) || string.IsNullOrWhiteSpace(secret))
             {
-                // 可以用 MessageBox 或通知提示
-                var box = MessageBoxManager.GetMessageBoxStandard(
-                     "错误",
-                     "用户名或密码不能为空。",
-                     ButtonEnum.Ok,
-                     Icon.Error);
-                await box.ShowAsPopupAsync(owner!);
+                LoginError = "用户名或密码不能为空。";
                 return;
             }
+
+            LoginError = null;
             LoginInProgress = true;
-            var str = await manager!.LoginAsync(UserName!, Password!);
-            LoginInProgress = false;
-            if (string.IsNullOrEmpty(str.Item1) && !string.IsNullOrEmpty(str.Item2))
+            try
             {
-                Console.WriteLine($"登录成功: {UserName}");
-                OnLoginSuccess?.Invoke(UserName);
+                var (error, token) = await SignInAsync(account, secret);
+                if (!string.IsNullOrEmpty(error) || string.IsNullOrEmpty(token))
+                {
+                    LoginError = error ?? "登录失败，请重试。";
+                    return;
+                }
             }
-            else
+            catch (Exception ex)
             {
-                var box = MessageBoxManager.GetMessageBoxStandard(
-                     "错误",
-                     str.Item1 ?? "登陆失败：未知错误！",
-                     ButtonEnum.Ok,
-                     Icon.Error);
-                await box.ShowAsPopupAsync(owner!);
+                LoginError = $"登录失败：{ex.Message}";
+                return;
             }
+            finally
+            {
+                LoginInProgress = false;
+            }
+
+            OnLoginSuccess?.Invoke(account);
             (owner as Window)?.Close();
+        }
+
+        private async Task<(string? error, string? token)> SignInAsync(string account, string secret)
+        {
+            if (manager != null) return await manager.LoginAsync(account, secret);
+
+            // 通过 XAML 加载的独立窗口仅在提交表单时读取登录配置。
+            using var standalone = new LauncherUpdateManager();
+            return await standalone.LoginAsync(account, secret);
         }
 
         public void CancelCommand()

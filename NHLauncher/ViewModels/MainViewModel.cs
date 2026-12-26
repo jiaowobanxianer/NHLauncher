@@ -47,6 +47,7 @@ namespace NHLauncher.ViewModels
         public event Action? OnStart;
 
         private readonly UserControl? owner;
+        private LoginWindow? _loginWindow;
         private SettingWindow? currrentSettingWindow = null;
         private readonly LauncherUpdateManager manager;
         public MainViewModel(UserControl? owner) : this(owner, new LauncherUpdateManager()) { }
@@ -311,7 +312,13 @@ namespace NHLauncher.ViewModels
 
         public void LoginCommand()
         {
-            var loginWindow = new LoginWindow(new LoginViewModel
+            if (_loginWindow is { IsVisible: true })
+            {
+                _loginWindow.Activate();
+                return;
+            }
+
+            _loginWindow = new LoginWindow(new LoginViewModel
             {
                 manager = manager,
                 OnLoginSuccess = async account =>
@@ -320,7 +327,8 @@ namespace NHLauncher.ViewModels
                     await LoadAccountAsync(account);
                 }
             });
-            loginWindow.Show();
+            _loginWindow.Closed += (_, _) => _loginWindow = null;
+            _loginWindow.Show();
         }
 
         private void MergeProjects(List<Project>? projects)
