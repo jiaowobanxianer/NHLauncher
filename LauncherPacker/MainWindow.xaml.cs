@@ -281,22 +281,29 @@ namespace LauncherPacker
 
         #region Manifest & Upload
 
-        private void GenerateManifestButton_Click(object sender, RoutedEventArgs e)
+        private async void GenerateManifestButton_Click(object sender, RoutedEventArgs e)
         {
+            if (!GenerateManifest.IsEnabled) return;
+            var folder = FolderPathTextBox.Text;
+            if (string.IsNullOrWhiteSpace(folder))
+            {
+                MessageBox.Show("请先选择一个文件夹。", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            UploadButton.IsEnabled = GenerateManifest.IsEnabled = false;
             try
             {
-                if (string.IsNullOrWhiteSpace(FolderPathTextBox.Text))
-                {
-                    MessageBox.Show("请先选择一个文件夹。", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
-                    return;
-                }
-
-                ManifestGenerator.GenerateManifest(FolderPathTextBox.Text, Path.Combine(FolderPathTextBox.Text, "manifest.json"));
+                await Task.Run(() => ManifestGenerator.GenerateManifest(folder, Path.Combine(folder, "manifest.json")));
                 MessageBox.Show("清单已成功生成。", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
                 ShowError("生成清单时出错", ex);
+            }
+            finally
+            {
+                UploadButton.IsEnabled = GenerateManifest.IsEnabled = true;
             }
         }
 
@@ -308,6 +315,37 @@ namespace LauncherPacker
         private void RemoteURLText_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
         {
             CurrentProject.ProjectRemoteUrl = RemoteURLText.Text.Replace('\\', '/');
+        }
+
+        private static (List<string> Files, long TotalBytes) PrepareUpload(
+            LauncherDownloader downloader, string projectPath, string manifestPath, Manifest? remote)
+        {
+            var local = downloader.LoadLocalManifest(manifestPath)
+                ?? throw new InvalidDataException("本地清单为空，请重新生成。");
+            var pending = local.GetDifferenceFile(remote)
+                .Where(file => !file.Path.Equals("manifest.json", StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(file => file.Path.Replace('\\', '/'), file => file.Size, StringComparer.Ordinal);
+            var files = new List<string>(pending.Count + 1);
+            if (pending.Count == 0) return (files, 0);
+
+            long totalBytes = 0;
+            foreach (var file in Directory.EnumerateFiles(projectPath, "*", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(projectPath, file).Replace('\\', '/');
+                if (!pending.Remove(relative, out var size)) continue;
+                if (new FileInfo(file).Length != size)
+                    throw new InvalidDataException($"文件大小已变化，请重新生成清单：{relative}");
+                files.Add(file);
+                totalBytes += size;
+                if (pending.Count == 0) break;
+            }
+
+            if (pending.Count > 0)
+                throw new FileNotFoundException($"清单中的文件已缺失，请重新生成清单：{pending.Keys.First()}");
+
+            // 服务端收到清单就会对外提供新版本，因此最后单独上传清单。
+            files.Add(manifestPath);
+            return (files, totalBytes + new FileInfo(manifestPath).Length);
         }
 
         private async void Upload(object sender, RoutedEventArgs e)
@@ -326,33 +364,22 @@ namespace LauncherPacker
                 GetConfig(out var hotUpdateApi, out var apiKey);
 
                 using var downloader = new LauncherDownloader();
-                var localManifest = downloader.LoadLocalManifest(manifestPath);
+                UpdateProgressUI("检查差异文件…", 0);
                 var remoteManifest = await downloader.LoadRemoteManifestAsync(hotUpdateApi, remotePath, apiKey);
-
-                var differ = localManifest?.GetDifferenceFile(remoteManifest);
-                if (differ == null || differ.Count == 0)
+                var (filesToUpload, totalBytes) = await Task.Run(() =>
+                    PrepareUpload(downloader, projectPath, manifestPath, remoteManifest));
+                if (filesToUpload.Count == 0)
                 {
+                    UpdateProgressUI("没有差异文件", 0);
                     MessageBox.Show("没有检测到差异文件，无需上传。", "信息", MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
 
-                // 1. 筛选待上传文件
-                var changedPaths = differ.Select(file => file.Path.Replace('\\', '/')).ToHashSet(StringComparer.Ordinal);
-                var filesToUpload = Directory.EnumerateFiles(projectPath, "*.*", SearchOption.AllDirectories)
-                    .Where(f =>
-                    {
-                        string relPath = Path.GetRelativePath(projectPath, f).Replace('\\', '/');
-                        return relPath.Equals("manifest.json", StringComparison.OrdinalIgnoreCase) ||
-                               changedPaths.Contains(relPath);
-                    }).ToList();
-
-                // 2. 初始化全局统计变量
                 int totalFiles = filesToUpload.Count;
-                long totalBytes = filesToUpload.Sum(f => new FileInfo(f).Length);
                 long totalUploadedBytes = 0; // 已完成批次的字节总数
                 int completedFilesCount = 0; // 已完成批次的文件总数
 
-                // 3. 按批次上传
+                // 按批次上传
                 for (int batchStart = 0; batchStart < filesToUpload.Count; batchStart += batchSize)
                 {
                     var batchFiles = filesToUpload.Skip(batchStart).Take(batchSize).ToList();
@@ -396,8 +423,7 @@ namespace LauncherPacker
                             int displayFileCount = Math.Min(completedFilesCount + currentBatchCompleted, totalFiles);
 
                             // 计算百分比
-                            var percent = (float)currentTotalTransferred / totalBytes * 100f;
-                            if (percent > 100) percent = 100;
+                            var percent = Math.Min(99f, (float)currentTotalTransferred / totalBytes * 100f);
 
                             // 更新 UI
                             string statusText = $"总进度：{MathF.Ceiling(percent)}% | " +
@@ -421,8 +447,7 @@ namespace LauncherPacker
                     if (!response.IsSuccessStatusCode)
                     {
                         string respMsg = await response.Content.ReadAsStringAsync();
-                        MessageBox.Show($"文件上传失败: {response.ReasonPhrase}\n{respMsg}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
-                        return;
+                        throw new HttpRequestException($"文件上传失败: {response.ReasonPhrase}\n{respMsg}");
                     }
 
                     // 批次完成，更新基数
@@ -430,11 +455,13 @@ namespace LauncherPacker
                     completedFilesCount += batchFiles.Count;
                 }
 
-                MessageBox.Show($"上传完成，总文件 {filesToUpload.Count} 个，差异文件 {differ.Count} 个。", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
+                UpdateProgressUI($"上传完成：{totalFiles} 个文件", 100);
+                MessageBox.Show($"上传完成，总文件 {totalFiles} 个，差异文件 {totalFiles - 1} 个。", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
-                ShowError($"上传过程中发生错误，当前处理：{currentFile}", ex);
+                UpdateProgressUI("上传失败", 0);
+                ShowError(string.IsNullOrEmpty(currentFile) ? "检查上传文件时发生错误" : $"上传失败（{currentFile}）", ex);
             }
             finally
             {

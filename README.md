@@ -136,7 +136,7 @@ dotnet ef database update --project .\LauncherPackerUploadReceiver\LauncherPacke
 1. 准备独立的发布目录，例如其中包含 `MyGame.exe`、依赖文件和可选的 `MyGame.png`。
 2. 在 LauncherPacker 中新建或打开 `.packerproj`，选择发布目录。
 3. 将远程路径设为 `MyGame/Win`。这里是**相对目录，不是 URL**。
-4. 根据需要设置免费访问标记，生成 Manifest，再执行上传。
+4. 根据需要设置免费访问标记，生成 Manifest，再执行上传。发布工具会先检查差异文件是否存在、大小是否与清单一致，再依次上传文件，最后上传清单。生成清单后若修改了内容，请重新生成，即使文件大小未变也一样。
 5. 使用工具中的注册功能创建用户。
 6. 为该用户授予 `MyGame` 项目权限；多个项目名称使用 `|` 分隔。
 
