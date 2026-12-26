@@ -44,7 +44,8 @@ namespace LauncherPakcerUploadReceiver.Controllers
             [FromForm] string? activity = null,
             [FromForm] long? before = null,
             [FromForm] int? keep = null,
-            [FromForm] string? confirmation = null)
+            [FromForm] string? confirmation = null,
+            [FromForm] long offset = 0)
         {
             if (string.IsNullOrWhiteSpace(cmd))
                 return BadRequest("缺少 cmd 参数");
@@ -58,7 +59,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
                 case "getprojects": return await HandleGetProjectsAsync();
                 case "activity": return await RecordActivityAsync(targetPath ?? "", activity);
                 case "redeem": return await RedeemAsync(code);
-                case "download": return await DownloadAsync(targetPath ?? "", version);
+                case "download": return await DownloadAsync(targetPath ?? "", version, offset);
                 case "getmanifest" when string.IsNullOrEmpty(apiKey):
                     return await GetProjectManifestAsync(targetPath ?? "", false);
             }
@@ -540,7 +541,7 @@ namespace LauncherPakcerUploadReceiver.Controllers
             catch (IOException) { return Conflict("版本目录正忙或无法读取，请重试。"); }
         }
 
-        private async Task<IActionResult> DownloadAsync(string targetPath, string? version)
+        private async Task<IActionResult> DownloadAsync(string targetPath, string? version, long offset)
         {
             var user = await GetUserFromTokenAsync();
             if (user == null) return Unauthorized("未登录或登录已过期");
@@ -551,7 +552,31 @@ namespace LauncherPakcerUploadReceiver.Controllers
             var bucket = LauncherPackerUploadReceiver.Services.ReleaseStore.Bucket(project, user.Id);
             var path = await Store(project).ResolveAsync(relative, version, bucket, HttpContext.RequestAborted);
             if (path == null || !System.IO.File.Exists(path)) return NotFound("文件不存在");
-            return File(System.IO.File.OpenRead(path), "application/octet-stream", Path.GetFileName(relative));
+            if (offset == 0) return File(System.IO.File.OpenRead(path), "application/octet-stream", Path.GetFileName(relative));
+            var stream = System.IO.File.OpenRead(path);
+            if (offset < 0 || offset >= stream.Length)
+            {
+                Response.Headers.ContentRange = $"bytes */{stream.Length}";
+                stream.Dispose();
+                return StatusCode(StatusCodes.Status416RangeNotSatisfiable);
+            }
+            return new ResumeResult(stream, offset);
+        }
+
+        // 下载接口使用 POST，显式返回所请求的后半段。旧客户端仍收到完整文件。
+        private sealed class ResumeResult(FileStream stream, long offset) : IActionResult
+        {
+            public async Task ExecuteResultAsync(ActionContext context)
+            {
+                await using var source = stream;
+                var response = context.HttpContext.Response;
+                source.Position = offset;
+                response.StatusCode = StatusCodes.Status206PartialContent;
+                response.ContentType = "application/octet-stream";
+                response.ContentLength = source.Length - offset;
+                response.Headers.ContentRange = $"bytes {offset}-{source.Length - 1}/{source.Length}";
+                await source.CopyToAsync(response.Body, context.HttpContext.RequestAborted);
+            }
         }
 
         private async Task<string?> AccessibleProjectAsync(UserAccount user, string path)

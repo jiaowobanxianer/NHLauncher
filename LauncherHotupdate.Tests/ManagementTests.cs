@@ -156,4 +156,29 @@ public partial class PublicationTests
         Assert.IsType<BadRequestObjectResult>(await Preview(Key));
         Assert.True(File.Exists(path));
     }
+
+    [Fact]
+    public async Task PartialPostDownloadRespectsAccessAndPinnedVersion()
+    {
+        const string v1 = "20261217-110001", v2 = "20261217-110002";
+        foreach (var v in new[] { v1, v2 })
+        {
+            await Call("upload", files: [Upload("app", v)]);
+            await Publish(Index(v, ("app", v)));
+        }
+        Task<IActionResult> Resume(long offset) => _api.HandleCommand("download", Target + "/app",
+            null, null, null, null, null, null, version: v1, offset: offset);
+        Assert.IsType<UnauthorizedObjectResult>(await Resume(4));
+        await SignIn();
+        Assert.Equal(416, Assert.IsType<StatusCodeResult>(await Resume(v1.Length)).StatusCode);
+        Assert.Equal(416, Assert.IsType<StatusCodeResult>(await Resume(-1)).StatusCode);
+        using var output = new MemoryStream();
+        _api.Response.Body = output;
+        await (await Resume(4)).ExecuteResultAsync(_api.ControllerContext);
+        Assert.Equal(206, _api.Response.StatusCode);
+        Assert.Equal($"bytes 4-{v1.Length - 1}/{v1.Length}", _api.Response.Headers.ContentRange.ToString());
+        Assert.Equal(v1[4..], System.Text.Encoding.UTF8.GetString(output.ToArray()));
+        await Call("setaccess", free:"false");
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await Resume(4)).StatusCode);
+    }
 }
