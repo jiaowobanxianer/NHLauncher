@@ -93,26 +93,24 @@ namespace NHLauncher.ViewModels
 
         public void DeleteSetting(string projectId)
         {
-            var currentID = "";
-            if (CurrentSettingIndex != -1 && Settings.Count > CurrentSettingIndex)
-            {
-                currentID = Settings[CurrentSettingIndex].ProjectId;
-            }
+            if (Downloading) return;
             var item = Settings.FirstOrDefault(x => x.ProjectId == projectId);
-            if (item != null)
+            if (item == null) return;
+            var selected = Settings.ElementAtOrDefault(CurrentSettingIndex);
+            try
             {
-                if (item.Setting.TryGetLocalPath(out var localPath) && Directory.Exists(localPath))
-                {
-                    Directory.Delete(localPath, true);
-                }
-                Settings.Remove(item);
-                SettingHelper.SaveSetting(Settings);
+                SettingHelper.SaveSetting(Settings.Where(entry => entry != item).ToList());
             }
-            CurrentSettingIndex = Settings.ToList().FindIndex(x => x.ProjectId == currentID);
-            if (CurrentSettingIndex < 0)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                InitCurrentSetting();
+                OnError?.Invoke($"无法保存应用列表，已保留原来的快捷方式。{ex.Message}");
+                return;
             }
+            Settings.Remove(item);
+            var index = selected != null && selected != item ? Settings.IndexOf(selected) : Settings.Count > 0 ? 0 : -1;
+            if (CurrentSettingIndex == index) RefreshSelectedProject();
+            else CurrentSettingIndex = index;
+            LogMessages.Add($"已移除 {projectId} 的快捷方式，安装文件和存档已保留。");
         }
 
         public void ModifySetting(string projectId)

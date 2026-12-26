@@ -45,19 +45,24 @@ namespace NHLauncher.Other
         public static void SaveSetting(List<LauncherSetting> setting)
         {
             var json = JsonConvert.SerializeObject(setting, Formatting.Indented);
-            File.WriteAllText(SettingFile, json);
+            var temp = Path.Combine(AppContext.BaseDirectory, Path.GetRandomFileName());
+            try
+            {
+                File.WriteAllText(temp, json);
+                File.Move(temp, SettingFile, overwrite: true);
+            }
+            finally
+            {
+                File.Delete(temp);
+            }
         }
         public static void SaveSetting(List<LauncherSettingWrapper> setting)
         {
-            var s = setting.ConvertAll(x => x.Setting);
-            var json = JsonConvert.SerializeObject(s, Formatting.Indented);
-            File.WriteAllText(SettingFile, json);
+            SaveSetting(setting.ConvertAll(x => x.Setting));
         }
         public static void SaveSetting(ObservableCollection<LauncherSettingWrapper> setting)
         {
-            var s = setting.ToList().ConvertAll(x => x.Setting);
-            var json = JsonConvert.SerializeObject(s, Formatting.Indented);
-            File.WriteAllText(SettingFile, json);
+            SaveSetting(setting.Select(x => x.Setting).ToList());
         }
     }
 

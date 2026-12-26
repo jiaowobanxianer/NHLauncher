@@ -88,7 +88,7 @@
 															  Command="{Binding RepairCommand}"/>
 													<MenuItem Header="修改"
 															  Command="{Binding ModifyCommand}"/>
-													<MenuItem Header="删除"
+													<MenuItem Header="移除快捷方式（保留文件）"
 															  Command="{Binding DeleteCommand}"/>
 												</ContextMenu>
 											</Button.ContextMenu>
