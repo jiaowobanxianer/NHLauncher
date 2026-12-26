@@ -110,6 +110,51 @@ namespace LauncherPackerUploadReceiver.Migrations
                     b.ToTable("UserSessions");
                 });
 
+            modelBuilder.Entity("LauncherPakcerUploadReceiver.Data.ProjectGrant", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("CodeDigest")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int?>("DurationDays")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ExpiresUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("GrantedUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("ProjectId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("RevokedUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int?>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CodeDigest")
+                        .IsUnique();
+
+                    b.HasIndex("ProjectId");
+
+                    b.HasIndex("UserId", "ProjectId", "RevokedUtc");
+
+                    b.ToTable("ProjectGrants");
+                });
+
             modelBuilder.Entity("Launcher.Shared.UserSession", b =>
                 {
                     b.HasOne("Launcher.Shared.UserAccount", "User")
@@ -119,6 +164,20 @@ namespace LauncherPackerUploadReceiver.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("LauncherPakcerUploadReceiver.Data.ProjectGrant", b =>
+                {
+                    b.HasOne("Launcher.Shared.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Launcher.Shared.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Launcher.Shared.UserAccount", b =>

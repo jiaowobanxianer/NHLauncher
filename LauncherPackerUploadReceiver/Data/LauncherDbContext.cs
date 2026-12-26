@@ -10,25 +10,22 @@ namespace LauncherPakcerUploadReceiver.Data
     {
         public DbSet<UserAccount> Users { get; set; } = null!;
         public DbSet<UserSession> UserSessions { get; set; } = null!;
+        public DbSet<ProjectGrant> ProjectGrants { get; set; } = null!;
         public DbSet<Project> Projects { get; set; } = null!; // 新增项目表
 
         public LauncherDbContext(DbContextOptions<LauncherDbContext> options)
             : base(options) { }
-        // ⬇️ 添加这个方法，为 EF 设计时提供后备方案
-        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
-        {
-            if (!optionsBuilder.IsConfigured)
-            {
-                // 这里硬编码一个连接字符串，仅用于本地生成迁移脚本
-                // 版本号请根据你的服务器 MySQL 实际版本填写（5.7 或 8.0）
-                var connectionString = "Server=127.0.0.1;Database=launcherdb;User=launcherdb;Password=fdf5808f0cfe025a;Charset=utf8mb4;SslMode=None;";
-                var serverVersion = new MySqlServerVersion(new Version(5, 7, 44));
-
-                optionsBuilder.UseMySql(connectionString, serverVersion);
-            }
-        }
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
+            modelBuilder.Entity<ProjectGrant>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+                entity.Property(x => x.CodeDigest).HasMaxLength(64);
+                entity.HasIndex(x => x.CodeDigest).IsUnique();
+                entity.HasIndex(x => new { x.UserId, x.ProjectId, x.RevokedUtc });
+                entity.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+            });
             // ---------------- UserAccount ----------------
             modelBuilder.Entity<UserAccount>(entity =>
             {
