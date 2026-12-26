@@ -10,7 +10,7 @@ namespace LauncherHotupdate.Core
 {
     public class LauncherUpdater : IDisposable
     {
-        public enum UpdateRequirement { None, Optional, Required }
+        public enum UpdateRequirement { None, Optional, Required, RestoreStable }
         private readonly LauncherSetting _settings;
         private readonly LauncherDownloader _downloader;
         private readonly LauncherUpdateManager? _manager;
@@ -36,6 +36,7 @@ namespace LauncherHotupdate.Core
         {
             var remote = await GetRemoteManifestAsync(token).ConfigureAwait(false);
             var local = LoadInstalledManifest(_settings.ManifestFile);
+            if (remote.NeedsStableRestore(local)) return UpdateRequirement.RestoreStable;
             if (remote.RequiresUpdate(local?.Version)) return UpdateRequirement.Required;
             return HasUpdate(local, remote) ? UpdateRequirement.Optional : UpdateRequirement.None;
         }
@@ -59,13 +60,13 @@ namespace LauncherHotupdate.Core
 
         public bool HasUpdate(Manifest? local, Manifest? remote, out List<Manifest.FileEntry>? diff)
         {
-            diff = _downloader.Compare(remote, local);
+            diff = GetDiff(local, remote);
             return diff.Count > 0 || remote?.RequiresUpdate(local?.Version) == true || (remote != null && local != null &&
                 string.CompareOrdinal(remote.Version, local.Version) > 0 && remote.Files.Count < local.Files.Count);
         }
 
         public List<Manifest.FileEntry> GetDiff(Manifest? local, Manifest? remote)
-            => _downloader.Compare(remote, local);
+            => _downloader.Compare(remote, remote?.NeedsStableRestore(local) == true ? null : local);
 
         public async Task<Manifest> GetRemoteManifestAsync(CancellationToken token = default)
         {
@@ -108,7 +109,7 @@ namespace LauncherHotupdate.Core
         {
             var remote = await GetRemoteManifestAsync(token).ConfigureAwait(false);
             var local = LoadInstalledManifest(_settings.ManifestFile);
-            var verifyAll = repair || _settings.InstallationPending;
+            var verifyAll = repair || _settings.InstallationPending || remote.NeedsStableRestore(local);
             var transfersBefore = _downloader.Transfers;
             var diff = GetDiff(verifyAll ? null : local, remote);
             var install = verifyAll || local == null || string.CompareOrdinal(remote.Version, local.Version) > 0;
@@ -128,7 +129,8 @@ namespace LauncherHotupdate.Core
 
             if (diff.Count > 0)
             {
-                if (_settings.UseCdn)
+                // 同一路径的静态文件只能表示一个版本，灰度期间统一按 API 指定版本读取。
+                if (_settings.UseCdn && !remote.RolloutActive)
                     await _downloader.DownloadFilesFromStaticAsync(_settings.ServerBaseUrl, _settings.RemotePath,
                         _settings.LocalPath, diff, progress, ReportFile, token);
                 else

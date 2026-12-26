@@ -104,6 +104,8 @@ namespace LauncherHotupdate.Core
             manifest.Files.RemoveAll(file => string.Equals(file.Path, "manifest.json", StringComparison.OrdinalIgnoreCase));
             manifest.PublishedFree = wrapper.isFree;
             manifest.SupportsRollout = wrapper.supportsRollout;
+            manifest.RolloutActive = wrapper.rolloutActive;
+            manifest.Stable = wrapper.stable;
             manifest.OfflineUntilUtc = wrapper.offlineUntilUtc;
             return manifest;
         }
@@ -395,6 +397,8 @@ namespace LauncherHotupdate.Core
             public bool? hasManifest { get; set; }
             public bool? isFree { get; set; }
             public bool supportsRollout { get; set; }
+            public bool rolloutActive { get; set; }
+            public bool stable { get; set; }
             public DateTime? offlineUntilUtc { get; set; }
             public string message { get; set; } = string.Empty;
         }

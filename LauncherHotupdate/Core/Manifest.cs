@@ -13,6 +13,12 @@ namespace LauncherHotupdate.Core
         [Newtonsoft.Json.JsonIgnore]
         public bool SupportsRollout { get; internal set; }
         [Newtonsoft.Json.JsonIgnore]
+        public bool RolloutActive { get; internal set; }
+        [Newtonsoft.Json.JsonIgnore]
+        public bool Stable { get; internal set; }
+        internal bool NeedsStableRestore(Manifest? installed) => Stable &&
+            (installed == null || string.CompareOrdinal(installed.Version, Version) > 0);
+        [Newtonsoft.Json.JsonIgnore]
         public DateTime? OfflineUntilUtc { get; internal set; }
         public bool RequiresUpdate(string? installedVersion) => MinimumVersion != null &&
             (!TryParseVersion(installedVersion ?? "", out _) || string.CompareOrdinal(installedVersion, MinimumVersion) < 0);

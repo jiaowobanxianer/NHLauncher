@@ -355,11 +355,13 @@ namespace LauncherPakcerUploadReceiver.Controllers
             {
                 var project = await _db.Projects.AsNoTracking().FirstOrDefaultAsync(p => p.TargetPath == targetPath);
                 var token = HttpContext.RequestAborted;
-                var message = bucket.HasValue ? await store.ReadForUserAsync(bucket.Value, token) : await store.ReadAsync(token);
+                var (message, rolloutActive, stable) = bucket.HasValue
+                    ? await store.ReadForUserAsync(bucket.Value, token) : (await store.ReadAsync(token), false, false);
                 DateTime? offlineUntilUtc = null;
                 if (user != null && project != null && await store.ListingAsync(token) is { OfflineHours: > 0 and <= 168 } listing)
                     offlineUntilUtc = await OfflineUntilAsync(project, user, listing.OfflineHours);
-                return Ok(new { hasManifest = true, isFree = project?.IsFreeAccess, supportsRollout = true, offlineUntilUtc, message });
+                return Ok(new { hasManifest = true, isFree = project?.IsFreeAccess, supportsRollout = true,
+                    rolloutActive, stable, offlineUntilUtc, message });
             }
 
             return Ok(new { hasManifest = false, message = "该项目未上传manifest" });

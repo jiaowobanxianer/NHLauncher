@@ -100,13 +100,13 @@ internal sealed class ReleaseStore(string root, IMemoryCache? cache)
         return (int)(System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes) % 100);
     }
 
-    public async Task<string> ReadForUserAsync(int bucket, CancellationToken token)
+    public async Task<(string json, bool rolloutActive, bool stable)> ReadForUserAsync(int bucket, CancellationToken token)
     {
         var json = await ReadAsync(token);
         var current = JsonConvert.DeserializeObject<Manifest>(json) ?? throw new InvalidDataException("当前清单无效。");
-        if (bucket < current.RolloutPercent) return json;
+        if (bucket < current.RolloutPercent) return (json, current.RolloutPercent < 100, false);
         if (!IsVersion(current.StableVersion)) throw new InvalidDataException("缺少稳定版本。");
-        return await File.ReadAllTextAsync(Path.Combine(_history, current.StableVersion + ".json"), token);
+        return (await File.ReadAllTextAsync(Path.Combine(_history, current.StableVersion + ".json"), token), true, true);
     }
 
     public string[] ArchivedVersions() => !Directory.Exists(_history) ? [] :

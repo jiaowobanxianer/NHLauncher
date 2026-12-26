@@ -384,6 +384,42 @@ public class DownloadTests : IDisposable
     }
 
     [Fact]
+    public async Task AccountOutsideRolloutRestoresStableFilesEvenWhenLocalPreviewIsNewer()
+    {
+        var settings = TestProject();
+        var folder = Directory.CreateDirectory(settings.LocalPath);
+        try
+        {
+            var exe = Path.Combine(folder.FullName, settings.AppName);
+            File.WriteAllText(exe, "preview");
+            var local = ManifestGenerator.GenerateManifest(folder.FullName, settings.ManifestFile);
+            local.Version = "20261201-000002";
+            File.WriteAllText(settings.ManifestFile, System.Text.Json.JsonSerializer.Serialize(local));
+            var stable = new Manifest { Version = "20261201-000001", Files = [Entry(settings.AppName, "stable"u8.ToArray())] };
+            using var client = new HttpClient(new Handler(async (request, ct) =>
+            {
+                Assert.Equal(HttpMethod.Post, request.Method);
+                var body = await request.Content!.ReadAsStringAsync(ct);
+                if (body.Contains("getmanifest"))
+                    return Response(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+                    {
+                        message = System.Text.Json.JsonSerializer.Serialize(stable), stable = true, rolloutActive = true
+                    }));
+                Assert.Contains(stable.Version, body);
+                return Response("stable"u8.ToArray());
+            }));
+            using var updater = new LauncherUpdater(settings, new LauncherDownloader(client));
+            Assert.False(updater.HasUpdate(local, stable));
+            Assert.Equal(LauncherUpdater.UpdateRequirement.RestoreStable, await updater.CheckUpdateAsync());
+            await updater.UpdateAsync();
+            Assert.Equal("stable", File.ReadAllText(exe));
+            Assert.Equal(stable.Version, updater.LoadInstalledManifest(settings.ManifestFile)!.Version);
+            Assert.Equal(LauncherUpdater.UpdateRequirement.None, await updater.CheckUpdateAsync());
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
     public void OfflineAccessIsBoundToSessionChannelProgramAndInstalledVersion()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -404,6 +440,13 @@ public class DownloadTests : IDisposable
             manager.RememberOfflineAccess(settings, local);
             using var again = new LauncherUpdateManager(new Uri(Endpoint), _root.FullName);
             Assert.Equal(local.OfflineUntilUtc, again.OfflineExpiry(settings));
+            var approvedVersion = local.Version;
+            local.Version = "20000101-000000";
+            local.MinimumVersion = null;
+            manager.RememberOfflineAccess(settings, local);
+            Assert.Null(again.OfflineExpiry(settings));
+            local.Version = approvedVersion;
+            manager.RememberOfflineAccess(settings, local);
             settings.CatalogAccount = "other";
             Assert.Null(manager.OfflineExpiry(settings));
             settings.CatalogAccount = "demo";

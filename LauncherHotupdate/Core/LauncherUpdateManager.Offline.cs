@@ -22,6 +22,7 @@ namespace LauncherHotupdate.Core
             public string Path = "";
             public string Program = "";
             public string? MinimumVersion;
+            public string Version = "";
             public DateTime StartUtc;
             public DateTime EndUtc;
         }
@@ -92,7 +93,8 @@ namespace LauncherHotupdate.Core
                 permits[id] = new Permit
                 {
                     Account = auth.UserName, Endpoint = Endpoint, Path = setting.RemotePath,
-                    Program = setting.AppName, StartUtc = now, EndUtc = end, MinimumVersion = remote.MinimumVersion
+                    Program = setting.AppName, StartUtc = now, EndUtc = end,
+                    MinimumVersion = remote.MinimumVersion, Version = remote.Version
                 };
                 return true;
             });
@@ -125,7 +127,8 @@ namespace LauncherHotupdate.Core
                     now < p.StartUtc || now >= p.EndUtc || !File.Exists(Path.Combine(folder, setting.AppName))) return false;
                 using var updater = new LauncherUpdater(setting, this);
                 var installed = updater.LoadInstalledManifest(setting.ManifestFile);
-                if (installed != null && (p.MinimumVersion == null || string.CompareOrdinal(installed.Version, p.MinimumVersion) >= 0))
+                if (installed != null && string.CompareOrdinal(installed.Version, p.Version) <= 0 &&
+                    (p.MinimumVersion == null || string.CompareOrdinal(installed.Version, p.MinimumVersion) >= 0))
                     expiry = p.EndUtc;
                 return false;
             });

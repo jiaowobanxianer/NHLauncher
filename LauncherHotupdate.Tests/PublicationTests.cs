@@ -267,6 +267,8 @@ public class PublicationTests : IDisposable
         Assert.Equal(next, preview.Version);
         Assert.Equal(old, preview.StableVersion);
         Assert.Equal(next, preview.MinimumVersion);
+        Assert.True((await Read()).Stable);
+        Assert.True((await Read()).RolloutActive);
         Assert.Equal(old, (await Read()).Version);
         Assert.Null((await Read()).MinimumVersion);
         Assert.Equal(old, await Download("app.bin"));
@@ -281,6 +283,7 @@ public class PublicationTests : IDisposable
         Assert.Equal(version, (await Read()).Version);
         Assert.IsType<BadRequestObjectResult>(await Call("rollout", current: next, rollout: 10));
         Assert.IsType<OkObjectResult>(await Call("rollout", current: next, rollout: 100));
+        Assert.False((await Read()).RolloutActive);
         Assert.Equal(next, (await Read()).Version);
         Assert.Equal(next, await Download("app.bin", next));
         Assert.Equal(old, await Download("app.bin", old));

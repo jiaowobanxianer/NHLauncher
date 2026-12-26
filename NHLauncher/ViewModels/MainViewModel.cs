@@ -28,6 +28,7 @@ namespace NHLauncher.ViewModels
             Launch,
             Update,
             RequiredUpdate,
+            RestoreStable,
             OfflineLaunch,
             Checking,
             Retry
@@ -462,10 +463,13 @@ namespace NHLauncher.ViewModels
                 CurrentButtonState = result switch
                 {
                     LauncherUpdater.UpdateRequirement.Required => LauncherButtonState.RequiredUpdate,
+                    LauncherUpdater.UpdateRequirement.RestoreStable => LauncherButtonState.RestoreStable,
                     LauncherUpdater.UpdateRequirement.Optional => LauncherButtonState.Update,
                     _ => LauncherButtonState.Launch
                 };
-                if (result == LauncherUpdater.UpdateRequirement.Required)
+                if (result == LauncherUpdater.UpdateRequirement.RestoreStable)
+                    LogMessages.Add("此账号使用稳定版，请先切换到对应版本。");
+                else if (result == LauncherUpdater.UpdateRequirement.Required)
                     LogMessages.Add("当前版本低于最低启动要求，更新完成后可启动。");
                 else if (manual)
                     LogMessages.Add(CanLaunchPrevious ? "有可选更新，也可以启动旧版。" : "当前已是最新版本。");
