@@ -18,7 +18,6 @@ namespace LauncherPacker
         public static readonly RoutedCommand SaveCommand = new RoutedCommand();
         public PackerProject CurrentProject;
         public PackerProject? LoadedProject { get; set; }
-        private bool upLoading = false;
 
         private static readonly HttpClient httpClient = new HttpClient()
         {
@@ -313,13 +312,14 @@ namespace LauncherPacker
 
         private async void Upload(object sender, RoutedEventArgs e)
         {
-            if (!ValidateUpload(out string manifestPath)) return;
-            if (string.IsNullOrEmpty(CurrentProject.ProjectRemoteUrl) || string.IsNullOrEmpty(CurrentProject.ProjectPath))
-            {
-                MessageBox.Show("请输入远程路径和项目路径", "信息", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
+            if (!UploadButton.IsEnabled) return;
+            var projectPath = CurrentProject.ProjectPath ?? string.Empty;
+            var remotePath = CurrentProject.ProjectRemoteUrl ?? string.Empty;
+            if (!ValidateUpload(projectPath, remotePath, out var manifestPath)) return;
 
+            // 获取远程清单也是上传流程的一部分，整个流程使用点击时的项目配置。
+            var isFree = IsFreeCheckBox.IsChecked == true;
+            UploadButton.IsEnabled = GenerateManifest.IsEnabled = false;
             string currentFile = "";
             try
             {
@@ -327,7 +327,7 @@ namespace LauncherPacker
 
                 using var downloader = new LauncherDownloader();
                 var localManifest = downloader.LoadLocalManifest(manifestPath);
-                var remoteManifest = await downloader.LoadRemoteManifestAsync(hotUpdateApi, CurrentProject.ProjectRemoteUrl!, apiKey);
+                var remoteManifest = await downloader.LoadRemoteManifestAsync(hotUpdateApi, remotePath, apiKey);
 
                 var differ = localManifest?.GetDifferenceFile(remoteManifest);
                 if (differ == null || differ.Count == 0)
@@ -336,14 +336,12 @@ namespace LauncherPacker
                     return;
                 }
 
-                UploadButton.IsEnabled = false;
-
                 // 1. 筛选待上传文件
                 var changedPaths = differ.Select(file => file.Path.Replace('\\', '/')).ToHashSet(StringComparer.Ordinal);
-                var filesToUpload = Directory.EnumerateFiles(CurrentProject.ProjectPath!, "*.*", SearchOption.AllDirectories)
+                var filesToUpload = Directory.EnumerateFiles(projectPath, "*.*", SearchOption.AllDirectories)
                     .Where(f =>
                     {
-                        string relPath = Path.GetRelativePath(CurrentProject.ProjectPath!, f).Replace('\\', '/');
+                        string relPath = Path.GetRelativePath(projectPath, f).Replace('\\', '/');
                         return relPath.Equals("manifest.json", StringComparison.OrdinalIgnoreCase) ||
                                changedPaths.Contains(relPath);
                     }).ToList();
@@ -361,22 +359,22 @@ namespace LauncherPacker
 
                     // 预存当前批次内每个文件的长度，用于回调中精准计算文件完成数
                     var batchFileLengths = batchFiles.ToDictionary(
-                        f => Path.GetRelativePath(CurrentProject.ProjectPath!, f).Replace("\\", "___"),
+                        f => Path.GetRelativePath(projectPath, f).Replace("\\", "___"),
                         f => new FileInfo(f).Length
                     );
 
                     using var content = new MultipartFormDataContent();
                     content.Add(new StringContent(apiKey), "apiKey");
-                    content.Add(new StringContent(CurrentProject.ProjectRemoteUrl!), "targetPath");
+                    content.Add(new StringContent(remotePath), "targetPath");
                     content.Add(new StringContent("Upload"), "cmd");
-                    content.Add(new StringContent((IsFreeCheckBox.IsChecked ?? false) ? "" : "123"), "isFree");
+                    content.Add(new StringContent(isFree ? "" : "123"), "isFree");
 
                     // 追踪当前批次内部各文件的实时进度
                     var fileUploadProgresses = new System.Collections.Concurrent.ConcurrentDictionary<string, long>();
 
                     foreach (var file in batchFiles)
                     {
-                        string relativePath = Path.GetRelativePath(CurrentProject.ProjectPath!, file).Replace("\\", "___");
+                        string relativePath = Path.GetRelativePath(projectPath, file).Replace("\\", "___");
                         currentFile = file;
 
                         var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
@@ -418,7 +416,7 @@ namespace LauncherPacker
                     }
 
                     // 执行上传
-                    var response = await httpClient.PostAsync(hotUpdateApi, content);
+                    using var response = await httpClient.PostAsync(hotUpdateApi, content);
 
                     if (!response.IsSuccessStatusCode)
                     {
@@ -440,7 +438,7 @@ namespace LauncherPacker
             }
             finally
             {
-                UploadButton.IsEnabled = true;
+                UploadButton.IsEnabled = GenerateManifest.IsEnabled = true;
             }
         }
         private void UpdateProgressUI(string text, float percent)
@@ -466,21 +464,22 @@ namespace LauncherPacker
             // 保留两位小数，如果 i=0(B) 则不保留小数
             return $"{(i == 0 ? dblSByte : dblSByte.ToString("0.00"))} {Suffix[i]}";
         }
-        private bool ValidateUpload(out string manifestPath)
+        private static bool ValidateUpload(string projectPath, string remotePath, out string manifestPath)
         {
-            manifestPath = Path.Combine(CurrentProject.ProjectPath!, "manifest.json");
-            if (string.IsNullOrWhiteSpace(CurrentProject.ProjectPath))
+            manifestPath = string.Empty;
+            if (string.IsNullOrWhiteSpace(projectPath))
             {
                 MessageBox.Show("请先选择项目文件夹。", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
                 return false;
             }
 
-            if (string.IsNullOrWhiteSpace(CurrentProject.ProjectRemoteUrl))
+            if (string.IsNullOrWhiteSpace(remotePath))
             {
                 MessageBox.Show("请先设置远程服务器地址。", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
                 return false;
             }
 
+            manifestPath = Path.Combine(projectPath, "manifest.json");
             if (!File.Exists(manifestPath))
             {
                 MessageBox.Show("manifest.json 不存在，请先生成清单。", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
