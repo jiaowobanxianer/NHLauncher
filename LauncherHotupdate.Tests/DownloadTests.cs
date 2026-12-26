@@ -86,6 +86,62 @@ public class DownloadTests : IDisposable
         Assert.Equal(new double[] { 100 }, reports.Values);
     }
 
+    [Theory]
+    [InlineData("bad")]
+    [InlineData("no")]
+    [InlineData("longer")]
+    public async Task InvalidContentKeepsOriginalAndNeverReportsSuccess(string body)
+    {
+        var path = Path.Combine(_root.FullName, "app.exe");
+        File.WriteAllText(path, "old");
+        using var client = new HttpClient(new Handler((_, _) =>
+            Task.FromResult(Response(System.Text.Encoding.UTF8.GetBytes(body)))));
+        using var downloader = new LauncherDownloader(client);
+        var reports = new Recorder();
+        var events = new ConcurrentQueue<string>();
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => downloader.DownloadFilesAsync(
+            Endpoint, "app", _root.FullName, [Entry("app.exe", "new"u8.ToArray())], reports, events.Enqueue));
+
+        Assert.Equal("old", File.ReadAllText(path));
+        Assert.Single(_root.GetFiles());
+        Assert.DoesNotContain(100, reports.Values);
+        Assert.DoesNotContain("c", events);
+    }
+
+    [Fact]
+    public async Task LegacyManifestsIgnoreOnlyTheStaleRootManifest()
+    {
+        var manifest = new Manifest { Files = [Entry("manifest.json", []), Entry("data/manifest.json", [])] };
+        var json = System.Text.Json.JsonSerializer.Serialize(new { message = System.Text.Json.JsonSerializer.Serialize(manifest) });
+        using var client = new HttpClient(new Handler((_, _) =>
+            Task.FromResult(Response(System.Text.Encoding.UTF8.GetBytes(json)))));
+        using var downloader = new LauncherDownloader(client);
+        var result = await downloader.LoadRemoteManifestAsync(Endpoint, "app");
+        Assert.Equal("data/manifest.json", Assert.Single(result!.Files).Path);
+    }
+
+    [Fact]
+    public async Task AValidFileReplacesTheOldFileAndIsSkippedOnRepair()
+    {
+        var path = Path.Combine(_root.FullName, "app.exe");
+        File.WriteAllText(path, "old");
+        var requests = 0;
+        using var client = new HttpClient(new Handler((_, _) =>
+        {
+            Interlocked.Increment(ref requests);
+            return Task.FromResult(Response("new"u8.ToArray()));
+        }));
+        using var downloader = new LauncherDownloader(client);
+        var file = Entry("app.exe", "new"u8.ToArray());
+        file.Hash = file.Hash.ToLowerInvariant();
+        await downloader.DownloadFilesAsync(Endpoint, "app", _root.FullName, [file]);
+        await downloader.DownloadFilesAsync(Endpoint, "app", _root.FullName, [file]);
+        Assert.Equal(1, requests);
+        Assert.Equal("new", File.ReadAllText(path));
+        Assert.Single(_root.GetFiles());
+    }
+
     private static Manifest.FileEntry Entry(string name, byte[] data)
         => new() { Path = name, Size = data.Length, Hash = Convert.ToHexString(SHA256.HashData(data)) };
 

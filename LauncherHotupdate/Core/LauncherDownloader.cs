@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -89,14 +90,10 @@ namespace LauncherHotupdate.Core
             {
                 return null;
             }
-            try
-            {
-                return JsonConvert.DeserializeObject<Manifest>(wrapper.message);
-            }
-            catch (Exception ex)
-            {
-                return null;
-            }
+            var manifest = JsonConvert.DeserializeObject<Manifest>(wrapper.message);
+            // 旧发布工具可能把上一次生成的清单也列为下载文件，其摘要与本次清单不符。
+            manifest?.Files.RemoveAll(file => string.Equals(file.Path, "manifest.json", StringComparison.OrdinalIgnoreCase));
+            return manifest;
         }
 
         public Manifest? LoadLocalManifest(string path)
@@ -238,7 +235,7 @@ namespace LauncherHotupdate.Core
                         callBack?.Invoke($"d{file.Path}");
                         using var response = await getResponseAsync(file, ct);
                         response.EnsureSuccessStatusCode();
-                        await WriteFileAsync(response, target, buffer, Advance, ct);
+                        await WriteFileAsync(response, target, file, buffer, Advance, ct);
                     }
                 }
                 catch
@@ -263,24 +260,33 @@ namespace LauncherHotupdate.Core
             callBack?.Invoke("c");
         }
 
-        private static async Task WriteFileAsync(HttpResponseMessage response, string target,
+        private static async Task WriteFileAsync(HttpResponseMessage response, string target, Manifest.FileEntry file,
             byte[] buffer, Action<long> advance, CancellationToken token)
         {
             var temp = Path.Combine(Path.GetDirectoryName(target)!, Path.GetRandomFileName() + ".tmp");
             try
             {
                 using var stream = await response.Content.ReadAsStreamAsync();
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                long size = 0;
                 await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, true))
                 {
                     int count;
                     while ((count = await stream.ReadAsync(buffer.AsMemory(0, BufferSize), token)) > 0)
                     {
+                        size += count;
+                        if (size > file.Size)
+                            throw new InvalidDataException($"下载文件超过清单大小：{file.Path}");
+                        hash.AppendData(buffer, 0, count);
                         await output.WriteAsync(buffer.AsMemory(0, count), token);
                         advance(count);
                     }
                 }
 
                 token.ThrowIfCancellationRequested();
+                if (size != file.Size || !string.Equals(ManifestGenerator.FormatHash(hash.GetHashAndReset()), file.Hash, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"下载文件大小或 SHA-256 校验失败：{file.Path}");
+
                 MoveToTargetFile(temp, target);
             }
             catch
@@ -300,11 +306,10 @@ namespace LauncherHotupdate.Core
 
             try
             {
-                File.SetAttributes(localFile, FileAttributes.Normal);
                 var info = new FileInfo(localFile);
 
                 return info.Length == file.Size &&
-                       ManifestGenerator.ComputeHash(localFile) == file.Hash;
+                       string.Equals(ManifestGenerator.ComputeHash(localFile), file.Hash, StringComparison.OrdinalIgnoreCase);
             }
             catch
             {
@@ -312,12 +317,24 @@ namespace LauncherHotupdate.Core
             }
         }
 
-        private static void MoveToTargetFile(string tempFile, string targetFile)
+        internal static void MoveToTargetFile(string tempFile, string targetFile)
         {
             if (File.Exists(targetFile))
             {
-                File.SetAttributes(targetFile, FileAttributes.Normal);
-                File.Delete(targetFile);
+                var attributes = File.GetAttributes(targetFile);
+                if ((attributes & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(targetFile, attributes & ~FileAttributes.ReadOnly);
+                try
+                {
+                    File.Replace(tempFile, targetFile, null);
+                }
+                catch
+                {
+                    if ((attributes & FileAttributes.ReadOnly) != 0 && File.Exists(targetFile))
+                        File.SetAttributes(targetFile, attributes);
+                    throw;
+                }
+                return;
             }
             File.Move(tempFile, targetFile);
         }
