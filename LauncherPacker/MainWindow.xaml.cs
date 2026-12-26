@@ -17,7 +17,7 @@ namespace LauncherPacker
     {
         public static readonly RoutedCommand SaveCommand = new RoutedCommand();
         public PackerProject CurrentProject;
-        public PackerProject? LoadedProject { get; set; }
+        private PackerProject? LoadedProject { get; set; }
 
         private static readonly HttpClient httpClient = new HttpClient()
         {
@@ -68,9 +68,6 @@ namespace LauncherPacker
         {
             try
             {
-                if (CheckUnsavedChanges() && MessageBox.Show("当前有未保存的更改，是否继续？", "确认", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.No)
-                    return;
-
                 if (string.IsNullOrWhiteSpace(FolderPathTextBox.Text))
                 {
                     MessageBox.Show("请先选择项目文件夹。", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -86,10 +83,8 @@ namespace LauncherPacker
 
                 if (dialog.ShowDialog() == true)
                 {
-                    CurrentProject.PackerProjectFilePath = dialog.FileName;
-                    File.WriteAllText(dialog.FileName, JsonConvert.SerializeObject(CurrentProject));
+                    SaveProjectFile(dialog.FileName);
                     MessageBox.Show("项目已成功创建并保存。", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
-                    LoadProject(CurrentProject);
                 }
             }
             catch (Exception ex)
@@ -98,20 +93,43 @@ namespace LauncherPacker
             }
         }
 
-        private bool CheckUnsavedChanges()
+        private bool CheckUnsavedChanges() => LoadedProject != null && LoadedProject != CurrentProject;
+
+        private bool ConfirmDiscardChanges() => !CheckUnsavedChanges() ||
+            MessageBox.Show("当前项目有未保存的更改，确定放弃这些更改吗？", "确认",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
-            return LoadedProject != null &&
-                   (LoadedProject.ProjectPath != CurrentProject.ProjectPath ||
-                    LoadedProject.ProjectRemoteUrl != CurrentProject.ProjectRemoteUrl);
+            base.OnClosing(e);
+            if (!e.Cancel && !ConfirmDiscardChanges()) e.Cancel = true;
+        }
+
+        private void SaveProjectFile(string fileName)
+        {
+            var path = Path.GetFullPath(fileName);
+            var temp = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+            var snapshot = CurrentProject with { PackerProjectFilePath = path };
+            try
+            {
+                File.WriteAllText(temp, JsonConvert.SerializeObject(snapshot));
+                File.Move(temp, path, overwrite: true);
+                CurrentProject.PackerProjectFilePath = path;
+                LoadedProject = snapshot;
+            }
+            finally
+            {
+                File.Delete(temp);
+            }
         }
 
         private void LoadProject(PackerProject project)
         {
             CurrentProject = project;
-            LoadedProject = project;
             IsFreeCheckBox.IsChecked = project.IsFree;
             FolderPathTextBox.Text = project.ProjectPath;
             RemoteURLText.Text = project.ProjectRemoteUrl;
+            LoadedProject = CurrentProject with { };
         }
 
         private void OpenProject(object sender, RoutedEventArgs e)
@@ -131,6 +149,7 @@ namespace LauncherPacker
                     var project = JsonConvert.DeserializeObject<PackerProject>(File.ReadAllText(filePath))
                                   ?? throw new Exception("反序列化错误");
                     project.PackerProjectFilePath = filePath;
+                    if (!ConfirmDiscardChanges()) return;
                     LoadProject(project);
                     MessageBox.Show("项目已成功打开。", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
@@ -157,7 +176,7 @@ namespace LauncherPacker
                 }
                 else
                 {
-                    File.WriteAllText(CurrentProject.PackerProjectFilePath ?? "", JsonConvert.SerializeObject(CurrentProject));
+                    SaveProjectFile(LoadedProject.PackerProjectFilePath!);
                     MessageBox.Show("项目已成功保存。", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
             }
@@ -543,7 +562,7 @@ namespace LauncherPacker
 
         #endregion
 
-        private void IsFreeCheckBox_Checked(object sender, RoutedEventArgs e)
+        private void IsFreeCheckBox_Changed(object sender, RoutedEventArgs e)
         {
             CurrentProject.IsFree = IsFreeCheckBox.IsChecked ?? false;
         }

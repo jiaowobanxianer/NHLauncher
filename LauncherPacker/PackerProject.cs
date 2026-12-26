@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace LauncherPacker
 {
-    public partial class PackerProject
+    public sealed record PackerProject
     {
         public string? PackerProjectFilePath { get; set; }
         public string? ProjectPath { get; set; }
